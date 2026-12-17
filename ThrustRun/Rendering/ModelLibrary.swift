@@ -1,0 +1,76 @@
+import Foundation
+import RealityKit
+
+/// The .usdz models from the 3D artist, in ThrustRun/Resources/Models.
+enum ModelAsset: String, CaseIterable, Sendable {
+    case roadster
+    case trackStraight = "track_straight"
+    case lowBarrier = "low_barrier"
+    case wall
+    case ring
+
+    /// Loads the model, or nil if it's missing or unreadable so the caller can fall back to shapes.
+    @MainActor
+    func load() async -> Entity? {
+        guard let url = Bundle.main.url(forResource: rawValue, withExtension: "usdz") else {
+            print("[ThrustRun] model \(rawValue).usdz not in bundle")
+            return nil
+        }
+        do {
+            return try await Entity(contentsOf: url)
+        } catch {
+            print("[ThrustRun] model \(rawValue) failed to load: \(error)")
+            return nil
+        }
+    }
+}
+
+/// Loads every model once, then hands out clones.
+@MainActor
+final class ModelLibrary {
+    private(set) var templates: [ModelAsset: Entity] = [:]
+    private(set) var failures: [ModelAsset] = []
+
+    func loadAll() async {
+        for asset in ModelAsset.allCases {
+            if let entity = await asset.load() {
+                templates[asset] = entity
+            } else {
+                failures.append(asset)
+            }
+        }
+    }
+
+    func clone(_ asset: ModelAsset) -> Entity? {
+        templates[asset]?.clone(recursive: true)
+    }
+
+    /// Debug check (-checkAssets): prints each model's size, pivot, and key nodes.
+    static func runCheck() async {
+        let library = ModelLibrary()
+        await library.loadAll()
+        for asset in ModelAsset.allCases {
+            guard let entity = library.templates[asset] else {
+                print("[ThrustRun] assets \(asset.rawValue): FAILED")
+                continue
+            }
+            let b = entity.visualBounds(relativeTo: nil)
+            let size = b.extents
+            var nodes: [String] = []
+            for name in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr", "thruster_left", "thruster_right", "thruster_rear"] {
+                if let node = entity.findEntity(named: name) {
+                    let axis = node.convert(direction: [0, 1, 0], to: nil)
+                    let spin = node.convert(direction: [1, 0, 0], to: nil)
+                    nodes.append("\(name)(+Y=\(fmt(axis)) +X=\(fmt(spin)))")
+                }
+            }
+            print("[ThrustRun] assets \(asset.rawValue): OK size=\(fmt(size)) min=\(fmt(b.min)) max=\(fmt(b.max)) \(nodes.joined(separator: " "))")
+        }
+        print("[ThrustRun] assets loaded \(library.templates.count)/\(ModelAsset.allCases.count)")
+        fflush(stdout)
+    }
+
+    private static func fmt(_ v: SIMD3<Float>) -> String {
+        String(format: "(%.2f, %.2f, %.2f)", v.x, v.y, v.z)
+    }
+}
