@@ -36,6 +36,11 @@ BUNDLE=com.irvbuilds.ThrustRun
 xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl install "$UDID" "$APP"
 
+echo "== Asset check (-checkAssets loads every .usdz and prints size and node axes) =="
+rm -f "$LOGS/assets-check.log"
+xcrun simctl launch --terminate-running-process --stdout="$LOGS/assets-check.log" --stderr="$LOGS/assets-check.err" "$UDID" $BUNDLE -checkAssets > /dev/null
+sleep 5; grep "assets" "$LOGS/assets-check.log"
+
 shot() { xcrun simctl io "$UDID" screenshot "$LOGS/$1.png" > /dev/null 2>&1 && echo "saved $1.png"; }
 
 echo "== Start screen =="
@@ -43,6 +48,7 @@ xcrun simctl launch --terminate-running-process "$UDID" $BUNDLE -resetBest > /de
 sleep 5; shot 01-start
 
 echo "== Gameplay (autopilot sends the same inputs as swipes) =="
+rm -f "$LOGS/run-autoplay.log"
 xcrun simctl launch --terminate-running-process --stdout="$LOGS/run-autoplay.log" --stderr="$LOGS/run-autoplay.err" \
   "$UDID" $BUNDLE -autostart -autoplay -logEvents -seed 42 -startTime 14 > /dev/null
 sleep 6; shot 02-gameplay
@@ -55,6 +61,7 @@ echo "events $(grep -c ThrustRun "$L"), dashes $(grep -c dashed "$L"), jumps $(g
 tail -2 "$L"
 
 echo "== No input: hits obstacles and runs out of time =="
+rm -f "$LOGS/run-idle.log"
 xcrun simctl launch --terminate-running-process --stdout="$LOGS/run-idle.log" --stderr="$LOGS/run-idle.err" \
   "$UDID" $BUNDLE -autostart -logEvents -seed 7 -startTime 8 > /dev/null
 for i in $(seq 1 30); do grep -q "ended" "$LOGS/run-idle.log" 2>/dev/null && break; sleep 1; done

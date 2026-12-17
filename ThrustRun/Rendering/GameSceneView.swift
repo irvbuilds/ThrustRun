@@ -10,12 +10,13 @@ struct GameSceneView: View {
         RealityView { content in
             content.camera = .virtual
             content.add(renderer.root)
-            renderer.sync(model.state)
+            await renderer.loadModels()
+            renderer.sync(model.state, dt: 0)
             renderer.updates = content.subscribe(to: SceneEvents.Update.self) { event in
                 let dt = event.deltaTime
                 MainActor.assumeIsolated {
                     model.tick(dt: dt)
-                    renderer.sync(model.state)
+                    renderer.sync(model.state, dt: dt)
                 }
             }
         }
