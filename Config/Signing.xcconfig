@@ -1,0 +1,5 @@
+// Signing team comes from an optional, uncommitted local file so the repo never carries a team ID.
+// To run on your own iPhone, create Config/Signing.local.xcconfig containing:
+//   DEVELOPMENT_TEAM = YOURTEAMID
+// The file is gitignored. Without it, simulator builds work unchanged.
+#include? "Signing.local.xcconfig"

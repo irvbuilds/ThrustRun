@@ -3,6 +3,7 @@ import ThrustRunCore
 
 struct GameScreen: View {
     @State private var model = GameModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -12,7 +13,12 @@ struct GameScreen: View {
 
             if model.phase == .running {
                 SwipeControls(model: model)
-                HUDView(readout: model.hud)
+            }
+            if model.phase == .running || model.phase == .paused {
+                HUDView(readout: model.hud, blockedCount: model.blockedCount, pause: model.pause)
+            }
+            if model.phase == .paused {
+                PauseView(resume: model.resume, restart: model.start)
             }
             if model.phase == .ready {
                 StartView(bestScore: model.bestScore, start: model.start)
@@ -26,5 +32,9 @@ struct GameScreen: View {
         .preferredColorScheme(.dark)
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.crashCount)
         .sensoryFeedback(.success, trigger: model.ringCount)
+        .sensoryFeedback(.warning, trigger: model.blockedCount)
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active { model.pause() }
+        }
     }
 }

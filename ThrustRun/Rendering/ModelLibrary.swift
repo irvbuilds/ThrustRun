@@ -64,7 +64,22 @@ final class ModelLibrary {
                     nodes.append("\(name)(+Y=\(fmt(axis)) +X=\(fmt(spin)))")
                 }
             }
-            print("[ThrustRun] assets \(asset.rawValue): OK size=\(fmt(size)) min=\(fmt(b.min)) max=\(fmt(b.max)) \(nodes.joined(separator: " "))")
+            var missing: [String] = []
+            if asset == .roadster {
+                for index in 1...4 {
+                    for name in ["thruster_rear_\(index)", "thruster_plume_\(index)"] {
+                        if let node = entity.findEntity(named: name) {
+                            let axis = node.convert(direction: [0, 1, 0], to: nil)
+                            let origin = node.convert(position: .zero, to: nil)
+                            nodes.append("\(name)(at=\(fmt(origin)) +Y=\(fmt(axis)) enabled=\(node.isEnabled))")
+                        } else {
+                            missing.append(name)
+                        }
+                    }
+                }
+            }
+            let status = missing.isEmpty ? "OK" : "MISSING \(missing.joined(separator: ","))"
+            print("[ThrustRun] assets \(asset.rawValue): \(status) size=\(fmt(size)) min=\(fmt(b.min)) max=\(fmt(b.max)) \(nodes.joined(separator: " "))")
         }
         print("[ThrustRun] assets loaded \(library.templates.count)/\(ModelAsset.allCases.count)")
         fflush(stdout)
