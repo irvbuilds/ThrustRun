@@ -7,19 +7,29 @@ public struct RunConfig: Sendable, Equatable {
     public var ringBonus = 3.0
     public var crashPenalty = 5.0
 
-    public var startSpeed = 30.0
-    public var maxSpeed = 90.0
-    public var minSpeed = 20.0
-    public var acceleration = 1.5
+    /// 50 m/s is 180 km/h; 150 m/s is 540 km/h. The ramp reaches the top in 50 s.
+    public var startSpeed = 50.0
+    public var maxSpeed = 150.0
+    public var minSpeed = 30.0
+    public var acceleration = 2.0
     public var crashSpeedFactor = 0.6
 
-    public var dashDuration = 0.2
-    public var jumpDuration = 0.8
+    public var dashDuration = 0.18
+    public var jumpDuration = 0.75
     public var jumpHeight = 3.0
 
+    /// Thruster meter, 0...maxThrust. Ground lane changes are free.
+    public var maxThrust = 100.0
+    public var jumpCost = 20.0
+    public var airDashCost = 15.0
+    public var boostDrainPerSecond = 30.0
+    public var ringThrustRefill = 15.0
+    public var boostMultiplier = 1.5
+
     /// No obstacles before this distance, so the player gets a moment to settle in.
-    public var safeStart = 60.0
-    public var spawnAhead = 220.0
+    public var safeStart = 90.0
+    /// How far ahead the track is built. At top boosted speed (225 m/s) that's about 1.8 s of warning.
+    public var spawnAhead = 400.0
     public var despawnBehind = 15.0
     /// Turn off to place obstacles by hand (tests, tutorials).
     public var generatesTrack = true

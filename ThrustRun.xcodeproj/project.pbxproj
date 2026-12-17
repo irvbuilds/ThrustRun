@@ -12,6 +12,7 @@
 
 /* Begin PBXFileReference section */
 		7A0000000000000000000010 /* ThrustRun.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ThrustRun.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A0000000000000000000012 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Signing.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -37,6 +38,7 @@
 		7A0000000000000000000040 = {
 			isa = PBXGroup;
 			children = (
+				7A0000000000000000000012 /* Signing.xcconfig */,
 				7A0000000000000000000020 /* ThrustRun */,
 				7A0000000000000000000041 /* Products */,
 			);
@@ -182,6 +184,7 @@
 		};
 		7A0000000000000000000071 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7A0000000000000000000012 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -210,6 +213,7 @@
 		};
 		7A0000000000000000000072 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7A0000000000000000000012 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

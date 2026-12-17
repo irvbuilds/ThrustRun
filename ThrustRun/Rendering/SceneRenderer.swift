@@ -19,6 +19,7 @@ final class SceneRenderer {
     private var obstacleEntities: [Int: Entity] = [:]
     private var ringEntities: [Int: Entity] = [:]
     private var config = RunConfig()
+    private let effects = SpeedEffects()
 
     /// Height of the car's center of mass, the point the backflip turns around.
     private let pivotHeight: Float = 0.55
@@ -31,11 +32,17 @@ final class SceneRenderer {
     private var fpsFrames = 0
     private var fpsTime = 0.0
     private var fpsWorst = 0.0
+    // Scroll-rate probe for -logFPS: follows one obstacle and compares how fast it moves with sim speed.
+    private var probeID: Int?
+    private var probeStartZ: Float = 0
+    private var probeTime = 0.0
+    private var simMeters = 0.0
 
     init() {
         track = TrackVisual.placeholder(palette: palette, config: config)
         buildEnvironment()
         buildCar()
+        effects.attach(to: root)
         root.addChild(camera)
     }
 
@@ -66,24 +73,28 @@ final class SceneRenderer {
             rebuildTrack()
         }
         let distance = Float(state.distance)
-        let settled = state.phase != .running
-        syncCar(state.car, settled: settled, travelled: distance - lastDistance)
+        // Only a finished run settles the car; a paused one freezes mid-move.
+        let settled = state.phase == .over
+        syncCar(state.car, settled: settled, boosting: state.isBoosting, travelled: distance - lastDistance)
         lastDistance = distance
         syncObstacles(state.track.obstacles, distance: distance)
         syncRings(state.track.rings, distance: distance, time: Float(state.elapsed))
         track.scroll(distance: distance)
+        effects.update(distance: distance, speed: Float(state.currentSpeed), speedFraction: speedFraction(state), boosting: state.isBoosting)
+        car.updateRearJets(active: state.isBoosting && state.phase == .running, time: Float(state.elapsed))
         syncCamera(state)
-        recordFrame(dt)
+        recordFrame(dt, state: state)
     }
 
     // MARK: - Per frame
 
-    private func syncCar(_ carState: Car, settled: Bool, travelled: Float) {
+    private func syncCar(_ carState: Car, settled: Bool, boosting: Bool, travelled: Float) {
+        car.setBoostGlow(boosting && !settled)
         if settled {
             // The run ended mid-move: put the car level in its lane.
             carRoot.position = [Float(config.laneOffset(Double(carState.lane))), 0, 0]
             carPivot.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
-            car.setThrusters(left: 0, right: 0, rear: 0)
+            car.setSideThrusters(left: 0, right: 0)
             car.spinWheels(angle: wheelAngle)
             return
         }
@@ -96,7 +107,8 @@ final class SceneRenderer {
 
         let lean = Float(carState.dashLean(config: config))
         // The thruster on the side opposite the dash fires and pushes the car across.
-        car.setThrusters(left: max(0, lean), right: max(0, -lean), rear: carState.isAirborne ? 0.3 : 1)
+        // Air dashes use the same side thrusters. The rear nozzles fire only while boosting (see RearJets).
+        car.setSideThrusters(left: max(0, lean), right: max(0, -lean))
 
         if travelled > 0, !carState.isAirborne {
             wheelAngle -= travelled / wheelRadius
@@ -167,27 +179,56 @@ final class SceneRenderer {
         return palette.makeRing()
     }
 
+    /// 0 at start speed, 1 at top boosted speed.
+    private func speedFraction(_ state: RunState) -> Float {
+        let top = config.maxSpeed * config.boostMultiplier
+        return Float(max(0, min(1, (state.currentSpeed - config.startSpeed) / max(1, top - config.startSpeed))))
+    }
+
     private func syncCamera(_ state: RunState) {
         let carX = Float(state.car.lateralOffset(config: config))
-        let speedFraction = Float((state.speed - config.startSpeed) / max(1, config.maxSpeed - config.startSpeed))
-        camera.camera.fieldOfViewInDegrees = 62 + 16 * speedFraction
-        let eye = SIMD3<Float>(carX * 0.6, 4.2, 8.5)
-        let target = SIMD3<Float>(carX * 0.8, 1.0, -14)
+        let fraction = speedFraction(state)
+        // Wider field of view and a lower, closer camera sell speed.
+        camera.camera.fieldOfViewInDegrees = 60 + 24 * fraction
+        var eye = SIMD3<Float>(carX * 0.6, 3.3 - 0.5 * fraction, 7.6 - 0.8 * fraction)
+        // A slight shake above 40% of top speed, only while racing.
+        if state.phase == .running {
+            let shake = 0.07 * max(0, fraction - 0.4) / 0.6
+            let t = Float(state.elapsed)
+            eye.x += shake * sin(t * 41)
+            eye.y += shake * 0.7 * sin(t * 57 + 1.3)
+        }
+        let target = SIMD3<Float>(carX * 0.8, 1.0, -22)
         camera.look(at: target, from: eye, relativeTo: nil)
     }
 
-    private func recordFrame(_ dt: Double) {
-        guard logsFPS, dt > 0 else { return }
+    private func recordFrame(_ dt: Double, state: RunState) {
+        guard logsFPS, dt > 0, state.phase == .running else { return }
         fpsFrames += 1
         fpsTime += dt
         fpsWorst = max(fpsWorst, dt)
+        simMeters += state.currentSpeed * dt
+        if probeID == nil, let first = obstacleEntities.min(by: { $0.value.position.z < $1.value.position.z }) {
+            probeID = first.key
+            probeStartZ = first.value.position.z
+            probeTime = 0
+            simMeters = 0
+        } else {
+            probeTime += dt
+        }
         if fpsTime >= 2 {
             let fps = Double(fpsFrames) / fpsTime
-            print(String(format: "[ThrustRun] fps %.1f, worst frame %.1f ms", fps, fpsWorst * 1000))
+            var line = String(format: "[ThrustRun] fps %.1f, worst frame %.1f ms, speed %.0f m/s", fps, fpsWorst * 1000, state.currentSpeed)
+            if let id = probeID, let entity = obstacleEntities[id], probeTime > 0.2 {
+                let scroll = Double(entity.position.z - probeStartZ) / probeTime
+                line += String(format: ", world scroll %.1f m/s vs sim %.1f m/s", scroll, simMeters / probeTime)
+            }
+            print(line)
             fflush(stdout)
             fpsFrames = 0
             fpsTime = 0
             fpsWorst = 0
+            probeID = nil
         }
     }
 
@@ -231,8 +272,11 @@ private struct CarVisual {
     /// Flame attached to each thruster node, pointing along the node's local +Y (the exhaust direction).
     var leftFlame: Entity?
     var rightFlame: Entity?
-    var rearFlame: Entity?
+    /// The four rear cold-gas jets and their vapor particles. Fire only while boosting.
+    var rearJets = RearJets()
     var placeholderThrusters: [ModelEntity] = []
+    /// The rear thruster's Glow_ThrusterCore material slots, brightened during boost.
+    var glowSlots: [ThrusterGlow.Slot] = []
 
     static func placeholder(palette: ScenePalette) -> CarVisual {
         let (body, thrusters) = palette.makeRoadster()
@@ -246,9 +290,12 @@ private struct CarVisual {
         for name in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"] {
             if let wheel = model.findEntity(named: name) { visual.wheels.append(wheel) }
         }
-        visual.leftFlame = flame(on: model.findEntity(named: "thruster_left"), length: 1.2)
-        visual.rightFlame = flame(on: model.findEntity(named: "thruster_right"), length: 1.2)
-        visual.rearFlame = flame(on: model.findEntity(named: "thruster_rear"), length: 1.8)
+        visual.leftFlame = flame(on: model.findEntity(named: "thruster_left"), length: 1.0)
+        visual.rightFlame = flame(on: model.findEntity(named: "thruster_right"), length: 1.0)
+        visual.rearJets = RearJets(car: model)
+        if let rear = model.findEntity(named: "thruster_rear") {
+            visual.glowSlots = ThrusterGlow.slots(in: rear)
+        }
         return visual
     }
 
@@ -267,13 +314,21 @@ private struct CarVisual {
         return holder
     }
 
+    func setBoostGlow(_ on: Bool) {
+        for slot in glowSlots { slot.set(boosted: on) }
+    }
+
     func spinWheels(angle: Float) {
         let spin = simd_quatf(angle: angle, axis: [1, 0, 0])
         for wheel in wheels { wheel.orientation = spin }
     }
 
-    /// Strengths are 0...1.
-    func setThrusters(left: Float, right: Float, rear: Float) {
+    mutating func updateRearJets(active: Bool, time: Float) {
+        rearJets.update(active: active, time: time)
+    }
+
+    /// Side thruster strengths are 0...1. The placeholder car shows them on its side blocks.
+    func setSideThrusters(left: Float, right: Float) {
         if !placeholderThrusters.isEmpty {
             for thruster in placeholderThrusters {
                 let side: Float = thruster.position.x < 0 ? -1 : 1
@@ -285,7 +340,6 @@ private struct CarVisual {
         }
         set(leftFlame, strength: left)
         set(rightFlame, strength: right)
-        set(rearFlame, strength: rear)
     }
 
     private func set(_ flame: Entity?, strength: Float) {
@@ -328,10 +382,10 @@ private struct TrackVisual {
         return visual
     }
 
-    /// 16 tiles of 20 m cover from 20 m behind the car to 300 m ahead.
+    /// 24 tiles of 20 m cover from 20 m behind the car to 460 m ahead, past the 400 m spawn distance.
     static func real(tile: Entity) -> TrackVisual {
         var visual = TrackVisual()
-        visual.tiles = (0..<16).map { _ in tile.clone(recursive: true) }
+        visual.tiles = (0..<24).map { _ in tile.clone(recursive: true) }
         return visual
     }
 
@@ -357,6 +411,86 @@ private struct TrackVisual {
         let offset = distance.truncatingRemainder(dividingBy: spacing)
         for (index, piece) in pieces.enumerated() {
             piece.position.z = -(Float(index) * spacing - offset) + lead
+        }
+    }
+}
+
+/// Rear boost jets on the real roadster. Each rear nozzle anchor thruster_rear_1...4 carries a
+/// cold-gas jet mesh thruster_plume_1...4, hidden in the file, and gets a vapor particle emitter.
+/// Both exhaust along the anchor's local +Y, which points backward (world +Z).
+@MainActor
+struct RearJets {
+    private var plumes: [Entity] = []
+    private var emitters: [Entity] = []
+    private var wasActive = false
+
+    init() {}
+
+    init(car: Entity) {
+        for index in 1...4 {
+            guard let nozzle = car.findEntity(named: "thruster_rear_\(index)") else { continue }
+            if let plume = nozzle.findEntity(named: "thruster_plume_\(index)") {
+                plume.isEnabled = false
+                plumes.append(plume)
+            }
+            let vapor = Entity()
+            vapor.name = "vapor_\(index)"
+            vapor.components.set(Self.vaporEmitter())
+            nozzle.addChild(vapor)
+            emitters.append(vapor)
+        }
+        print("[ThrustRun] rear jets: \(plumes.count) plumes, \(emitters.count) vapor emitters")
+        fflush(stdout)
+    }
+
+    /// Pressurized cold-gas vapor: small white and pale-blue puffs that shoot backward and spread a little.
+    private static func vaporEmitter() -> ParticleEmitterComponent {
+        var particles = ParticleEmitterComponent()
+        particles.emitterShape = .sphere
+        particles.emitterShapeSize = [0.08, 0.08, 0.08]
+        particles.birthLocation = .volume
+        particles.birthDirection = .local
+        particles.emissionDirection = [0, 1, 0]
+        particles.speed = 7
+        particles.speedVariation = 2
+        particles.isEmitting = false
+        // Keep puffs in world space so they trail behind the moving car.
+        particles.particlesInheritTransform = false
+        particles.mainEmitter.birthRate = 160
+        particles.mainEmitter.lifeSpan = 0.32
+        particles.mainEmitter.lifeSpanVariation = 0.08
+        particles.mainEmitter.size = 0.16
+        particles.mainEmitter.sizeVariation = 0.06
+        particles.mainEmitter.sizeMultiplierAtEndOfLifespan = 2.6
+        particles.mainEmitter.spreadingAngle = 0.22
+        particles.mainEmitter.dampingFactor = 1.5
+        particles.mainEmitter.blendMode = .alpha
+        particles.mainEmitter.opacityCurve = .easeFadeOut
+        particles.mainEmitter.isLightingEnabled = false
+        particles.mainEmitter.color = .evolving(
+            start: .single(.init(red: 0.95, green: 0.98, blue: 1.0, alpha: 0.85)),
+            end: .single(.init(red: 0.7, green: 0.86, blue: 1.0, alpha: 0.0))
+        )
+        return particles
+    }
+
+    mutating func update(active: Bool, time: Float) {
+        if active != wasActive {
+            for plume in plumes { plume.isEnabled = active }
+            for emitter in emitters {
+                guard var component = emitter.components[ParticleEmitterComponent.self] else { continue }
+                component.isEmitting = active
+                emitter.components.set(component)
+            }
+            wasActive = active
+        }
+        guard active else { return }
+        // Subtle high-frequency pulse: length along local +Y, a little width.
+        for (index, plume) in plumes.enumerated() {
+            let phase = time * 55 + Float(index) * 1.7
+            let length = 1 + 0.14 * sin(phase)
+            let width = 1 + 0.06 * sin(phase * 1.3 + 0.8)
+            plume.scale = [width, length, width]
         }
     }
 }

@@ -1,5 +1,90 @@
 {
-  "sourceLanguage": "en",
-  "strings": {},
-  "version": "1.0"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%lld kilometers per hour" : {
+
+    },
+    "%lld km/h" : {
+
+    },
+    "%lld m" : {
+
+    },
+    "%lld meters" : {
+
+    },
+    "%lld seconds" : {
+
+    },
+    "Best: %lld m" : {
+
+    },
+    "Crash, minus 5 seconds" : {
+
+    },
+    "Crashes cost 5 s" : {
+
+    },
+    "Dash left" : {
+
+    },
+    "Dash right" : {
+
+    },
+    "Distance" : {
+
+    },
+    "Fly through rings for +3 s" : {
+
+    },
+    "Jump" : {
+
+    },
+    "New best!" : {
+
+    },
+    "Play again" : {
+
+    },
+    "Ring, plus 3 seconds" : {
+
+    },
+    "Score: %lld meters" : {
+
+    },
+    "Speed" : {
+
+    },
+    "Start" : {
+
+    },
+    "Swipe left or right to dash" : {
+
+    },
+    "Swipe left or right to dash. Swipe up to jump." : {
+
+    },
+    "Swipe up to jump and flip" : {
+
+    },
+    "ThrustRun" : {
+
+    },
+    "Time" : {
+
+    },
+    "Time left" : {
+
+    },
+    "Time's up" : {
+
+    },
+    "Time's up. %lld meters." : {
+
+    },
+    "Track" : {
+
+    }
+  },
+  "version" : "1.0"
 }
