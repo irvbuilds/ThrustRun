@@ -25,7 +25,7 @@ struct GameScreen: View {
                 )
             }
             if model.phase == .paused {
-                PauseView(resume: model.resume, restart: model.start)
+                PauseView(model: model)
             }
             if model.phase == .ready {
                 StartView(bestScore: model.bestScore, start: model.start)
@@ -41,7 +41,7 @@ struct GameScreen: View {
         .sensoryFeedback(.success, trigger: model.ringCount)
         .sensoryFeedback(.warning, trigger: model.blockedCount)
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active { model.pause() }
+            model.setForeground(newPhase == .active)
         }
     }
 }
