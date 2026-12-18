@@ -9,6 +9,7 @@ final class SpeedEffects {
     private var streaks: [(entity: ModelEntity, along: Float)] = []
     private var posts: [(entity: ModelEntity, along: Float)] = []
     private var arches: [(entity: Entity, along: Float)] = []
+    private var usesModelArches = false
 
     private let streakSpan: Float = 160
     private let postSpacing: Float = 8
@@ -20,7 +21,8 @@ final class SpeedEffects {
 
     init() {
         var rng = SystemRandomNumberGenerator()
-        var streakMaterial = UnlitMaterial(color: .init(red: 0.75, green: 0.95, blue: 1, alpha: 1))
+        // Warm gold-white streaks and amber posts sit well against the sunset sky.
+        var streakMaterial = UnlitMaterial(color: .init(red: 1.0, green: 0.9, blue: 0.72, alpha: 1))
         streakMaterial.blending = .transparent(opacity: 0.55)
         let streakMesh = MeshResource.generateBox(width: 0.035, height: 0.035, depth: 1)
         for index in 0..<80 {
@@ -36,7 +38,7 @@ final class SpeedEffects {
             streaks.append((streak, Float.random(in: 0..<streakSpan, using: &rng)))
         }
 
-        let postMaterial = UnlitMaterial(color: .init(red: 0.2, green: 0.85, blue: 1, alpha: 1))
+        let postMaterial = UnlitMaterial(color: .init(red: 1.0, green: 0.62, blue: 0.3, alpha: 1))
         let postMesh = MeshResource.generateBox(width: 0.12, height: 1.3, depth: 0.12)
         for row in 0..<Int(postSpan / postSpacing) {
             for side: Float in [-1, 1] {
@@ -65,6 +67,21 @@ final class SpeedEffects {
         }
     }
 
+    /// Swaps the magenta placeholder arches for the sunset suspension arch model, spaced every 90 m.
+    func useArchModel(_ template: Entity) {
+        guard !usesModelArches else { return }
+        for (entity, _) in arches { entity.removeFromParent() }
+        arches.removeAll()
+        let spacing: Float = 90
+        // The model's legs reach about 6 m behind its pivot and 9 m ahead, so wrap it further behind the car.
+        for index in 0..<Int(archSpan / spacing) {
+            let arch = template.clone(recursive: true)
+            root.addChild(arch)
+            arches.append((arch, Float(index) * spacing))
+        }
+        usesModelArches = true
+    }
+
     func attach(to parent: Entity) {
         parent.addChild(root)
     }
@@ -75,7 +92,7 @@ final class SpeedEffects {
             entity.position.z = wrapped(along, distance: distance, span: postSpan)
         }
         for (entity, along) in arches {
-            entity.position.z = wrapped(along, distance: distance, span: archSpan)
+            entity.position.z = wrapped(along, distance: distance, span: archSpan, behind: usesModelArches ? 24 : behind)
         }
 
         // Streaks appear from about 40% of top speed; boost adds a full set.
@@ -92,10 +109,10 @@ final class SpeedEffects {
     }
 
     /// Screen z for a piece placed `along` meters into a repeating span: it moves toward the camera 1:1 with distance.
-    private func wrapped(_ along: Float, distance: Float, span: Float) -> Float {
+    private func wrapped(_ along: Float, distance: Float, span: Float, behind: Float? = nil) -> Float {
         var ahead = (along - distance).truncatingRemainder(dividingBy: span)
         if ahead < 0 { ahead += span }
-        return behind - ahead
+        return (behind ?? self.behind) - ahead
     }
 }
 
