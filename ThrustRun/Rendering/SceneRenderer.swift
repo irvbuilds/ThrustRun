@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RealityKit
 import UIKit
@@ -24,8 +25,11 @@ final class SceneRenderer {
     private let sunset = SunsetScenery()
     private var sunsetActive = false
     private let backdrop = Entity()
-    private var headlightBeams: [ModelEntity] = []
-    private var taillightGlows: [ModelEntity] = []
+    private var headlightSpots: [SpotLight] = []
+    private var headlightFill: PointLight?
+    private var glowPlanes: [(entity: ModelEntity, kind: GlowKind, baseOpacity: Float)] = []
+
+    private enum GlowKind { case headPool, tailPool, tailHalo }
     private var lastHeadlightLevel: Int = -1
 
     /// Height of the car's center of mass, the point the backflip turns around.
@@ -191,47 +195,153 @@ final class SceneRenderer {
         return palette.makeObstacle(kind, laneWidth: Float(config.laneWidth))
     }
 
+    /// Real headlights: two warm-white spotlights from the front corners, a soft fill just ahead of the
+    /// bumper, and feathered gradient glows (road pool, lens-free tail bloom and red road reflection).
+    /// The old flat translucent cones are gone.
     private func buildCarLights() {
-        // Soft translucent forward headlight cones + rear taillight glow strips for Dusk/Night/Dawn.
-        let beamMesh = MeshResource.generateCone(height: 18.0, radius: 1.4)
-        for side: Float in [-0.62, 0.62] {
-            let beam = ModelEntity(mesh: beamMesh, materials: [UnlitMaterial(color: .white)])
-            beam.position = [side, -0.28, -11.2]
-            beam.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
-            beam.scale = [1.0, 1.0, 0.18]
-            beam.isEnabled = false
-            carPivot.addChild(beam)
-            headlightBeams.append(beam)
+        for side: Float in [-0.72, 0.72] {
+            let spot = SpotLight()
+            spot.light.color = .init(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+            spot.light.intensity = 0
+            spot.light.innerAngleInDegrees = 26
+            spot.light.outerAngleInDegrees = 60
+            spot.light.attenuationRadius = 85
+            // Spotlights shine down local -Z, the car's forward axis. Pitch down about 8 degrees onto the road.
+            spot.position = [side, 0.07, -2.0]
+            spot.orientation = simd_quatf(angle: -3.5 * .pi / 180, axis: [1, 0, 0])
+            spot.isEnabled = false
+            carPivot.addChild(spot)
+            headlightSpots.append(spot)
         }
-        let tailMesh = MeshResource.generateBox(width: 0.42, height: 0.12, depth: 0.08, cornerRadius: 0.03)
-        for side: Float in [-0.62, 0.62] {
-            let tail = ModelEntity(mesh: tailMesh, materials: [UnlitMaterial(color: .red)])
-            tail.position = [side, 0.08, 2.28]
-            tail.isEnabled = false
-            carPivot.addChild(tail)
-            taillightGlows.append(tail)
+
+        let fill = PointLight()
+        fill.light.color = .init(red: 1.0, green: 0.95, blue: 0.86, alpha: 1)
+        fill.light.intensity = 0
+        fill.light.attenuationRadius = 22
+        fill.position = [0, 0.35, -3.4]
+        fill.isEnabled = false
+        carPivot.addChild(fill)
+        headlightFill = fill
+
+        if let pool = Self.glowTexture(kind: .headPool) {
+            var material = UnlitMaterial(texture: pool)
+            material.blending = .transparent(opacity: 0.0)
+            let plane = ModelEntity(mesh: .generatePlane(width: 7.2, depth: 26), materials: [material])
+            plane.position = [0, -0.52, -14.5]
+            plane.isEnabled = false
+            carPivot.addChild(plane)
+            glowPlanes.append((plane, .headPool, 0.14))
+        }
+        if let tail = Self.glowTexture(kind: .tailPool) {
+            var material = UnlitMaterial(texture: tail)
+            material.blending = .transparent(opacity: 0.0)
+            let plane = ModelEntity(mesh: .generatePlane(width: 4.2, depth: 5.5), materials: [material])
+            plane.position = [0, -0.52, 4.2]
+            plane.isEnabled = false
+            carPivot.addChild(plane)
+            glowPlanes.append((plane, .tailPool, 0.55))
+        }
+        if let halo = Self.glowTexture(kind: .tailHalo) {
+            var material = UnlitMaterial(texture: halo)
+            material.blending = .transparent(opacity: 0.0)
+            for side: Float in [-0.62, 0.62] {
+                // Upright, facing the camera behind the car.
+                // generatePlane(width:height:) is vertical, facing +Z toward the camera behind the car.
+                let quad = ModelEntity(mesh: .generatePlane(width: 1.9, height: 1.9), materials: [material])
+                quad.position = [side, -0.05, 2.45]
+                quad.isEnabled = false
+                carPivot.addChild(quad)
+                glowPlanes.append((quad, .tailHalo, 1.0))
+            }
         }
     }
 
     private func updateCarLights(intensity: Float) {
-        let level = Int((min(1, max(0, intensity)) * 20).rounded())
+        let night = min(1, max(0, intensity))
+        let level = Int((night * 20).rounded())
         guard level != lastHeadlightLevel else { return }
         lastHeadlightLevel = level
-        let active = intensity > 0.08
-        for beam in headlightBeams {
-            beam.isEnabled = active
-            guard active else { continue }
-            var mat = UnlitMaterial(color: .init(red: 0.94, green: 0.98, blue: 1.0, alpha: 1))
-            mat.blending = .transparent(opacity: .init(floatLiteral: min(0.16, intensity * 0.14)))
-            beam.model?.materials = [mat]
+        let active = night > 0.06
+        let strength = active ? night : 0
+
+        for spot in headlightSpots {
+            spot.isEnabled = active
+            spot.light.intensity = 9_000_000 * strength
         }
-        for tail in taillightGlows {
-            tail.isEnabled = active
-            guard active else { continue }
-            var mat = UnlitMaterial(color: .init(red: 1.0, green: 0.12, blue: 0.14, alpha: 1))
-            mat.blending = .transparent(opacity: .init(floatLiteral: min(0.95, intensity * 0.90)))
-            tail.model?.materials = [mat]
+        if let fill = headlightFill {
+            fill.isEnabled = active
+            fill.light.intensity = 30_000 * strength
         }
+        for glow in glowPlanes {
+            glow.entity.isEnabled = active
+            guard active, var model = glow.entity.components[ModelComponent.self] else { continue }
+            guard let texture = Self.glowTexture(kind: glow.kind) else { continue }
+            var material = UnlitMaterial(texture: texture)
+            material.blending = .transparent(opacity: .init(floatLiteral: glow.baseOpacity * strength))
+            model.materials = [material]
+            glow.entity.components.set(model)
+        }
+    }
+
+    private static var glowCache: [Int: TextureResource] = [:]
+
+    /// Soft gradient textures whose alpha reaches 0 well before the quad edge, so no border is visible.
+    private static func glowTexture(kind: GlowKind) -> TextureResource? {
+        let key: Int
+        switch kind {
+        case .headPool: key = 0
+        case .tailPool: key = 1
+        case .tailHalo: key = 2
+        }
+        if let cached = glowCache[key] { return cached }
+        let size = 256
+        guard let context = CGContext(
+            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        func falloff(_ t: Float) -> Float {
+            let x = min(1, max(0, t))
+            let c = cos(x * .pi / 2)
+            return c * c
+        }
+
+        for py in 0..<size {
+            for px in 0..<size {
+                let u = (Float(px) + 0.5) / Float(size) * 2 - 1   // -1...1 across
+                let v = (Float(py) + 0.5) / Float(size)          // 0...1 along
+                var alpha: Float = 0
+                var color: (Float, Float, Float) = (1, 0.96, 0.88)
+                switch kind {
+                case .headPool:
+                    // Bright near the bumper (v small), stretching forward and fading out before the far edge.
+                    let along = falloff(v / 0.92)
+                    let spread = 0.30 + 0.62 * v
+                    let across = falloff(abs(u) / spread)
+                    let nearFade = min(1, v / 0.06)
+                    alpha = along * across * nearFade
+                case .tailPool:
+                    let dx = u / 0.85
+                    let dy = (v - 0.35) / 0.32
+                    alpha = falloff((dx * dx + dy * dy).squareRoot())
+                    color = (1.0, 0.10, 0.08)
+                case .tailHalo:
+                    let dx = u / 0.72
+                    let dy = (v * 2 - 1) / 0.72
+                    let r = (dx * dx + dy * dy).squareRoot()
+                    alpha = falloff(r)
+                    let core = falloff(r / 0.35)
+                    color = (1.0, 0.16 + 0.5 * core, 0.14 + 0.5 * core)
+                }
+                context.setFillColor(CGColor(srgbRed: CGFloat(color.0), green: CGFloat(color.1), blue: CGFloat(color.2), alpha: CGFloat(alpha)))
+                context.fill(CGRect(x: px, y: py, width: 1, height: 1))
+            }
+        }
+        guard let image = context.makeImage(),
+              let texture = try? TextureResource(image: image, withName: "car_glow_\(key)", options: .init(semantic: .color)) else { return nil }
+        glowCache[key] = texture
+        return texture
     }
 
     private func syncRings(_ rings: [Ring], distance: Float, time: Float, nightAccent: Float) {
