@@ -58,14 +58,63 @@ final class GameModel {
     @ObservationIgnored private var calloutRemaining = 0.0
     /// The finger on the play area, if any. Holding still in the bottom half boosts.
     @ObservationIgnored private var touch: TouchTracker?
+    /// Procedural audio. Nil in previews/tests that don't want audio.
+    @ObservationIgnored let audio: GameAudio?
+    @ObservationIgnored let audioSettings: AudioSettingsStore
+    /// Consecutive rings without a crash, for the rising ring chime.
+    @ObservationIgnored private var ringStreak = 0
+    /// False while the app is inactive or backgrounded.
+    @ObservationIgnored private var isForeground = true
 
-    init(options: LaunchOptions = .current, store: BestScoreStore = BestScoreStore()) {
+    init(
+        options: LaunchOptions = .current,
+        store: BestScoreStore = BestScoreStore(),
+        audio: GameAudio? = GameAudio(),
+        audioSettings: AudioSettingsStore = AudioSettingsStore()
+    ) {
         self.options = options
         self.store = store
+        self.audio = audio
+        self.audioSettings = audioSettings
         if options.resetBest { store.reset() }
         bestScore = store.best
         state = RunState(config: options.config, seed: options.seed ?? 1)
+        audio?.onInterruptionBegan = { [weak self] in self?.pause() }
+        audio?.start()
+        publishAudio()
         if options.autostart { start() }
+    }
+
+    // MARK: Audio
+
+    /// Sends the current mix to the audio engine. Called after every simulation step and state change.
+    private func publishAudio(events: [RunEvent] = []) {
+        guard let audio else { return }
+        let mix = AudioMixState.make(
+            state: state,
+            events: events,
+            settings: audioSettings.settings,
+            ringStreak: ringStreak,
+            isForeground: isForeground
+        )
+        ringStreak = AudioMixState.ringStreak(after: events, startingFrom: ringStreak)
+        audio.publish(mix)
+    }
+
+    /// Re-publishes the mix after a Sound Effects or Music toggle changes.
+    func audioSettingsChanged() {
+        publishAudio()
+    }
+
+    func setForeground(_ foreground: Bool) {
+        isForeground = foreground
+        if foreground {
+            audio?.resumeEngineIfNeeded()
+        } else {
+            pause()
+        }
+        publishAudio()
+        if !foreground { audio?.suspend() }
     }
 
     func start() {
@@ -78,8 +127,11 @@ final class GameModel {
         demoClock = 0
         calloutText = nil
         calloutRemaining = 0
+        ringStreak = 0
         phase = .running
         hud = HUDReadout(state)
+        audio?.resumeEngineIfNeeded()
+        publishAudio(events: [.started])
         if options.config.startDistance >= options.config.sceneryPhaseInterval {
             let prog = state.progression
             let phaseName = prog.timeOfDay.activePhase.displayName
@@ -125,6 +177,7 @@ final class GameModel {
         accessibilityBoost = false
         phase = .paused
         hud = HUDReadout(state)
+        publishAudio()
         log("paused")
     }
 
@@ -133,6 +186,8 @@ final class GameModel {
         state.resume()
         phase = .running
         hud = HUDReadout(state)
+        audio?.resumeEngineIfNeeded()
+        publishAudio()
         log("resumed")
     }
 
@@ -152,6 +207,7 @@ final class GameModel {
         pendingInput = .none
         let events = state.step(dt: clamped, input: input, boosting: boosting)
         for event in events { handle(event) }
+        publishAudio(events: events)
         let next = HUDReadout(state)
         if next != hud { hud = next }
         if let pauseAt = options.pauseAfter, state.elapsed >= pauseAt { pause() }
@@ -213,6 +269,7 @@ final class GameModel {
         calloutText = nil
         calloutRemaining = 0
         phase = .over
+        publishAudio()
         announce(String(localized: "Time's up. \(lastScore) meters."))
     }
 
