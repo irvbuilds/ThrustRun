@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import RealityKit
 
 /// The .usdz models from the 3D artist, in ThrustRun/Resources/Models.
@@ -8,6 +10,12 @@ enum ModelAsset: String, CaseIterable, Sendable {
     case lowBarrier = "low_barrier"
     case wall
     case ring
+    // Hazy Sunset Skyway & Coastal Cliffs biome.
+    case trackSunsetStraight = "track_sunset_straight"
+    case archSunset = "arch_sunset"
+    case cliffSunsetA = "cliff_sunset_a"
+    case cliffSunsetB = "cliff_sunset_b"
+    case seastackSunsetA = "seastack_sunset_a"
 
     /// Loads the model, or nil if it's missing or unreadable so the caller can fall back to shapes.
     @MainActor
@@ -30,6 +38,8 @@ enum ModelAsset: String, CaseIterable, Sendable {
 final class ModelLibrary {
     private(set) var templates: [ModelAsset: Entity] = [:]
     private(set) var failures: [ModelAsset] = []
+    /// Sunset environment map for image-based lighting, or nil if the EXR is missing or unreadable.
+    private(set) var sunsetEnvironment: EnvironmentResource?
 
     func loadAll() async {
         for asset in ModelAsset.allCases {
@@ -39,10 +49,32 @@ final class ModelLibrary {
                 failures.append(asset)
             }
         }
+        sunsetEnvironment = await Self.loadSunsetEnvironment()
     }
 
     func clone(_ asset: ModelAsset) -> Entity? {
         templates[asset]?.clone(recursive: true)
+    }
+
+    /// Reads sunset_ibl.exr (2048x1024 equirectangular, half float) and builds an environment from it.
+    static func loadSunsetEnvironment() async -> EnvironmentResource? {
+        guard let url = Bundle.main.url(forResource: "sunset_ibl", withExtension: "exr") else {
+            print("[ThrustRun] ibl sunset_ibl.exr not in bundle")
+            return nil
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            print("[ThrustRun] ibl sunset_ibl.exr could not be decoded")
+            return nil
+        }
+        do {
+            let environment = try await EnvironmentResource(equirectangular: image, withName: "sunset_ibl")
+            print("[ThrustRun] ibl sunset_ibl: OK \(image.width)x\(image.height) bpc=\(image.bitsPerComponent) float=\(image.bitmapInfo.contains(.floatComponents))")
+            return environment
+        } catch {
+            print("[ThrustRun] ibl sunset_ibl failed: \(error)")
+            return nil
+        }
     }
 
     /// Debug check (-checkAssets): prints each model's size, pivot, and key nodes.
@@ -82,6 +114,7 @@ final class ModelLibrary {
             print("[ThrustRun] assets \(asset.rawValue): \(status) size=\(fmt(size)) min=\(fmt(b.min)) max=\(fmt(b.max)) \(nodes.joined(separator: " "))")
         }
         print("[ThrustRun] assets loaded \(library.templates.count)/\(ModelAsset.allCases.count)")
+        print("[ThrustRun] assets sunset ibl: \(library.sunsetEnvironment == nil ? "FAILED" : "OK")")
         fflush(stdout)
     }
 

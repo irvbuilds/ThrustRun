@@ -20,6 +20,9 @@ final class SceneRenderer {
     private var ringEntities: [Int: Entity] = [:]
     private var config = RunConfig()
     private let effects = SpeedEffects()
+    private let sunset = SunsetScenery()
+    private var sunsetActive = false
+    private let backdrop = Entity()
 
     /// Height of the car's center of mass, the point the backflip turns around.
     private let pivotHeight: Float = 0.55
@@ -54,9 +57,25 @@ final class SceneRenderer {
             car = CarVisual.real(model)
             attachCarBody()
         }
-        if let tile = library.clone(.trackStraight) {
+        if let tile = library.clone(.trackSunsetStraight) {
+            track.removeFromParent()
+            // The sunset tile is centered on its pivot (Z -10...+10); the old tile runs Z -20...0.
+            track = TrackVisual.real(tile: tile, zOffset: -10)
+            sunsetActive = true
+        } else if let tile = library.clone(.trackStraight) {
             track.removeFromParent()
             track = TrackVisual.real(tile: tile)
+        }
+        if sunsetActive {
+            backdrop.isEnabled = false
+            if let arch = library.templates[.archSunset] {
+                effects.useArchModel(arch)
+            }
+            sunset.buildRocks(library: library)
+            if let environment = library.sunsetEnvironment {
+                sunset.applyImageBasedLight(environment, to: root, intensityExponent: 0)
+            }
+            sunset.refreshReceivers(sceneRoot: root)
         }
         rebuildTrack()
         for entity in obstacleEntities.values { entity.removeFromParent() }
@@ -81,6 +100,7 @@ final class SceneRenderer {
         syncRings(state.track.rings, distance: distance, time: Float(state.elapsed))
         track.scroll(distance: distance)
         effects.update(distance: distance, speed: Float(state.currentSpeed), speedFraction: speedFraction(state), boosting: state.isBoosting)
+        if sunsetActive { sunset.scroll(distance: distance) }
         car.updateRearJets(active: state.isBoosting && state.phase == .running, time: Float(state.elapsed))
         syncCamera(state)
         recordFrame(dt, state: state)
@@ -200,6 +220,11 @@ final class SceneRenderer {
         }
         let target = SIMD3<Float>(carX * 0.8, 1.0, -22)
         camera.look(at: target, from: eye, relativeTo: nil)
+        // Subtle roll into lane dashes, up to about 3 degrees, for an endless-runner feel.
+        if state.phase != .over {
+            let roll = Float(-state.car.dashLean(config: config)) * 3 * .pi / 180
+            camera.orientation = camera.orientation * simd_quatf(angle: roll, axis: [0, 0, 1])
+        }
     }
 
     private func recordFrame(_ dt: Double, state: RunState) {
@@ -235,6 +260,7 @@ final class SceneRenderer {
     // MARK: - Setup
 
     private func buildEnvironment() {
+        sunset.buildBackdrop(in: root)
         let light = DirectionalLight()
         light.light.intensity = 4000
         light.look(at: .zero, from: [3, 8, 5], relativeTo: nil)
@@ -243,7 +269,12 @@ final class SceneRenderer {
         fill.light.intensity = 1500
         fill.look(at: .zero, from: [-4, 3, 6], relativeTo: nil)
         root.addChild(fill)
-        root.addChild(palette.makeBackdrop())
+        backdrop.addChild(palette.makeBackdrop())
+        // The old lights stay for the fallback look; the sunset backdrop brings its own.
+        backdrop.addChild(light)
+        backdrop.addChild(fill)
+        backdrop.isEnabled = false
+        root.addChild(backdrop)
         track.attach(to: root)
     }
 
@@ -383,9 +414,15 @@ private struct TrackVisual {
     }
 
     /// 24 tiles of 20 m cover from 20 m behind the car to 460 m ahead, past the 400 m spawn distance.
-    static func real(tile: Entity) -> TrackVisual {
+    static func real(tile: Entity, zOffset: Float = 0) -> TrackVisual {
         var visual = TrackVisual()
-        visual.tiles = (0..<24).map { _ in tile.clone(recursive: true) }
+        visual.tiles = (0..<24).map { _ in
+            let holder = Entity()
+            let model = tile.clone(recursive: true)
+            model.position.z = zOffset
+            holder.addChild(model)
+            return holder
+        }
         return visual
     }
 
