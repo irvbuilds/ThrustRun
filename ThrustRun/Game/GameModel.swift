@@ -6,7 +6,7 @@ import ThrustRunCore
 /// What the HUD shows, rounded so SwiftUI only redraws when a visible number changes.
 struct HUDReadout: Equatable {
     var tenthsLeft = 0
-    var kilometersPerHour = 0
+    var milesPerHour = 0
     var meters = 0
     /// Thruster meter, 0...100.
     var thrustPercent = 100
@@ -19,7 +19,7 @@ struct HUDReadout: Equatable {
 
     init(_ state: RunState) {
         tenthsLeft = Int((state.timeLeft * 10).rounded(.up))
-        kilometersPerHour = Int(state.currentSpeed * 3.6)
+        milesPerHour = state.displayMilesPerHour
         meters = state.score
         thrustPercent = Int((state.thrustFraction * 100).rounded())
         isBoosting = state.isBoosting

@@ -7,7 +7,7 @@ public struct RunConfig: Sendable, Equatable {
     public var ringBonus = 3.0
     public var crashPenalty = 5.0
 
-    /// 2x tuning: 100 m/s is 360 km/h; 300 m/s is 1,080 km/h (450 m/s, 1,620 km/h boosted).
+    /// 2x tuning. World speeds in m/s; the HUD shows a calibrated MPH readout (see Speedometer).
     /// The ramp still reaches the top in 50 s.
     public var startSpeed = 100.0
     public var maxSpeed = 300.0
