@@ -39,11 +39,13 @@ public struct Track: Sendable, Equatable {
         rings.removeAll { $0.z < z }
     }
 
-    /// Adds rows until the track reaches \`limit\`. Row spacing grows with speed so reaction time stays fair.
+    /// Adds rows until the track reaches \`limit\`. Row spacing grows with speed so reaction time stays fair,
+    /// and is measured at the boosted speed so a jump lands before the next row even while boosting.
     mutating func generate(through limit: Double, speed: Double, config: RunConfig) {
         while nextRowZ <= limit {
             addRow(at: nextRowZ, config: config)
-            let gap = max(28, speed * 0.75) * (1 + rng.unit() * 0.5)
+            let boosted = speed * config.boostMultiplier
+            let gap = max(config.minRowGap, boosted * config.rowGapSeconds) * (1 + rng.unit() * 0.5)
             nextRowZ += gap
         }
     }

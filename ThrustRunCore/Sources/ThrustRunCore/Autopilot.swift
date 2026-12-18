@@ -12,7 +12,7 @@ public enum Autopilot {
         let here = state.distance
         // Use the base speed: with the boosted speed, boost pushed the lookahead out to an obstacle,
         // which stopped boost, which pulled the lookahead back in, so boost flickered every frame.
-        let clearUntil = here + state.speed * 1.2 + 20
+        let clearUntil = here + state.speed * 1.2 + 40
         return !state.track.obstacles.contains { $0.lane == state.car.lane && $0.z > here && $0.z <= clearUntil }
     }
 
@@ -21,7 +21,7 @@ public enum Autopilot {
         let lane = state.car.lane
         let here = state.distance
         let speed = state.currentSpeed
-        let lookahead = speed * 0.8 + 10
+        let lookahead = speed * 0.8 + 20
 
         let threat = state.track.obstacles
             .filter { $0.lane == lane && $0.z > here && $0.z - here <= lookahead }
@@ -35,7 +35,7 @@ public enum Autopilot {
         case .lowBarrier:
             // A ground dash is free, so prefer it when a neighbor lane is clear.
             for target in [lane - 1, lane + 1] where config.isValid(lane: target) {
-                if !hasObstacle(in: target, from: here, to: threat.z + 10, state) {
+                if !hasObstacle(in: target, from: here, to: threat.z + 20, state) {
                     return target < lane ? .dashLeft : .dashRight
                 }
             }
@@ -44,7 +44,7 @@ public enum Autopilot {
             return .jump
         case .wall:
             // Head for the nearest lane that's clear past the wall, even if it takes two dashes.
-            let clearLanes = (0..<config.laneCount).filter { !hasWall(in: $0, from: here, to: threat.z + 10, state) }
+            let clearLanes = (0..<config.laneCount).filter { !hasWall(in: $0, from: here, to: threat.z + 20, state) }
             guard let target = clearLanes.min(by: { abs($0 - lane) < abs($1 - lane) }) else { return .none }
             let next = lane + (target < lane ? -1 : 1)
             let secondsToWall = (threat.z - here) / speed
@@ -60,12 +60,12 @@ public enum Autopilot {
         guard let airTime = state.car.airTime, state.thrust >= config.airDashCost else { return .none }
         let lane = state.car.lane
         let here = state.distance
-        let landing = here + state.currentSpeed * (config.jumpDuration - airTime) + 10
+        let landing = here + state.currentSpeed * (config.jumpDuration - airTime) + 20
         guard let wall = state.track.obstacles
             .filter({ $0.kind == .wall && $0.lane == lane && $0.z > here && $0.z <= landing })
             .min(by: { $0.z < $1.z }) else { return .none }
         for target in [lane - 1, lane + 1] where config.isValid(lane: target) {
-            if !hasWall(in: target, from: here, to: wall.z + 10, state) {
+            if !hasWall(in: target, from: here, to: wall.z + 20, state) {
                 return target < lane ? .dashLeft : .dashRight
             }
         }

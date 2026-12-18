@@ -19,7 +19,8 @@ final class SunsetScenery {
 
     private let root = Entity()
     private var rocks: [Rock] = []
-    private let rockSpan: Float = 720
+    /// Scenery reaches about 1,010 m ahead, past the 800 m spawn distance and short of the 900 m sky dome.
+    private let rockSpan: Float = 1080
     /// Rocks wrap this far behind the car, so a long cliff never vanishes while still beside it.
     private let behind: Float = 70
     /// Scenery never comes closer to the centerline than this, so it can't touch the viaduct or arches.
@@ -40,11 +41,11 @@ final class SunsetScenery {
         let along: Float
     }
 
-    /// 12 deterministic pieces, alternating sides, spread over the 720 m span.
+    /// 18 deterministic pieces, alternating sides, spread over the 1,080 m span (about one every 60 m, as before).
     static let layout: [Placement] = {
         let kinds: [ModelAsset] = [.cliffSunsetA, .seastackSunsetA, .cliffSunsetB, .cliffSunsetA, .cliffSunsetB, .seastackSunsetA]
         var result: [Placement] = []
-        for index in 0..<12 {
+        for index in 0..<18 {
             let side: Float = index.isMultiple(of: 2) ? -1 : 1
             let kind = kinds[(index / 2 + (side > 0 ? 2 : 0)) % kinds.count]
             let yaw = Float((index * 47) % 360) * .pi / 180

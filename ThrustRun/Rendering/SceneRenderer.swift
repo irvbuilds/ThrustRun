@@ -210,6 +210,9 @@ final class SceneRenderer {
         let fraction = speedFraction(state)
         // Wider field of view and a lower, closer camera sell speed.
         camera.camera.fieldOfViewInDegrees = 60 + 24 * fraction
+        // Far plane past the sky dome (900 m radius) and the sun disc, so the extended horizon never clips.
+        camera.camera.near = 0.1
+        camera.camera.far = 3000
         var eye = SIMD3<Float>(carX * 0.6, 3.3 - 0.5 * fraction, 7.6 - 0.8 * fraction)
         // A slight shake above 40% of top speed, only while racing.
         if state.phase == .running {
@@ -395,7 +398,7 @@ private struct TrackVisual {
     static func placeholder(palette: ScenePalette, config: RunConfig) -> TrackVisual {
         var visual = TrackVisual()
         visual.road = palette.makeRoad(width: Float(config.laneWidth) * Float(config.laneCount) + 1)
-        for _ in 0..<34 {
+        for _ in 0..<70 {
             for divider in 1..<config.laneCount {
                 let marker = palette.makeLaneMarker()
                 marker.position.x = Float(config.laneOffset(Double(divider) - 0.5))
@@ -403,7 +406,7 @@ private struct TrackVisual {
             }
         }
         let edge = Float(config.laneWidth) * Float(config.laneCount) / 2 + 1.2
-        for _ in 0..<20 {
+        for _ in 0..<44 {
             for side: Float in [-1, 1] {
                 let pylon = palette.makePylon()
                 pylon.position.x = side * edge
@@ -413,10 +416,10 @@ private struct TrackVisual {
         return visual
     }
 
-    /// 24 tiles of 20 m cover from 20 m behind the car to 460 m ahead, past the 400 m spawn distance.
+    /// 44 tiles of 20 m cover from 20 m behind the car to 860 m ahead, past the 800 m spawn distance.
     static func real(tile: Entity, zOffset: Float = 0) -> TrackVisual {
         var visual = TrackVisual()
-        visual.tiles = (0..<24).map { _ in
+        visual.tiles = (0..<44).map { _ in
             let holder = Entity()
             let model = tile.clone(recursive: true)
             model.position.z = zOffset

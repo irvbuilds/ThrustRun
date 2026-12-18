@@ -168,6 +168,9 @@ public struct RunState: Sendable, Equatable {
 
     private mutating func resolveCollisions(between start: Double, and end: Double, events: inout [RunEvent]) {
         let lane = car.occupiedLane(config: config)
+        // Swept test over the whole distance covered this frame, (start, end]. Items are hit at their
+        // center plane, so checking the interval catches every item crossed, however long the frame:
+        // at 450 m/s a 30 fps frame moves 15 m, and testing only the end position could step over one.
         let passed = { (z: Double) in z > start && z <= end }
 
         for obstacle in track.obstacles where passed(obstacle.z) && obstacle.lane == lane {

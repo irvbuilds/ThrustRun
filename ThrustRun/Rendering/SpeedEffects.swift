@@ -13,9 +13,9 @@ final class SpeedEffects {
 
     private let streakSpan: Float = 160
     private let postSpacing: Float = 8
-    private let postSpan: Float = 400
+    private let postSpan: Float = 864
     private let archSpacing: Float = 50
-    private let archSpan: Float = 450
+    private let archSpan: Float = 900
     /// How far behind the car pieces wrap, so nothing pops in next to it.
     private let behind: Float = 12
 
@@ -98,7 +98,9 @@ final class SpeedEffects {
         // Streaks appear from about 40% of top speed; boost adds a full set.
         let base = max(0, (speedFraction - 0.15) / 0.85)
         let visible = min(streaks.count, Int(Float(streaks.count) * 0.6 * base) + (boosting ? streaks.count / 2 : 0))
-        let length = max(1, speed * (boosting ? 0.075 : 0.05))
+        // Length grows with the square root of speed: at 2x speeds a linear length (up to ~34 m when
+        // boosted) smeared long streaks across the lanes. This tops out near 17 m.
+        let length = max(1, speed.squareRoot() * (boosting ? 0.8 : 0.55))
         for (index, item) in streaks.enumerated() {
             let shown = index < visible
             item.entity.isEnabled = shown

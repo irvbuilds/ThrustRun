@@ -7,11 +7,12 @@ public struct RunConfig: Sendable, Equatable {
     public var ringBonus = 3.0
     public var crashPenalty = 5.0
 
-    /// 50 m/s is 180 km/h; 150 m/s is 540 km/h. The ramp reaches the top in 50 s.
-    public var startSpeed = 50.0
-    public var maxSpeed = 150.0
-    public var minSpeed = 30.0
-    public var acceleration = 2.0
+    /// 2x tuning: 100 m/s is 360 km/h; 300 m/s is 1,080 km/h (450 m/s, 1,620 km/h boosted).
+    /// The ramp still reaches the top in 50 s.
+    public var startSpeed = 100.0
+    public var maxSpeed = 300.0
+    public var minSpeed = 60.0
+    public var acceleration = 4.0
     public var crashSpeedFactor = 0.6
 
     public var dashDuration = 0.18
@@ -26,10 +27,15 @@ public struct RunConfig: Sendable, Equatable {
     public var ringThrustRefill = 15.0
     public var boostMultiplier = 1.5
 
-    /// No obstacles before this distance, so the player gets a moment to settle in.
-    public var safeStart = 90.0
-    /// How far ahead the track is built. At top boosted speed (225 m/s) that's about 1.8 s of warning.
-    public var spawnAhead = 400.0
+    /// No obstacles before this distance, so the player gets a moment to settle in (1.8 s at the start speed).
+    public var safeStart = 180.0
+    /// How far ahead the track is built. At top boosted speed (450 m/s) that's about 1.8 s of warning.
+    public var spawnAhead = 800.0
+    /// Rows are spaced in seconds of travel at the boosted speed, so a jump (jumpDuration) always lands
+    /// before the next row, even at 450 m/s. Each gap is this long, times a random 1...1.5.
+    public var rowGapSeconds = 0.9
+    /// Shortest gap between rows, in meters.
+    public var minRowGap = 56.0
     public var despawnBehind = 15.0
     /// Turn off to place obstacles by hand (tests, tutorials).
     public var generatesTrack = true
