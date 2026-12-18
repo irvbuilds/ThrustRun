@@ -1,5 +1,6 @@
 import Foundation
 import RealityKit
+import UIKit
 import ThrustRunCore
 
 /// Mirrors a RunState into RealityKit entities. Reads the simulation, never changes it.
@@ -98,27 +99,30 @@ final class SceneRenderer {
         let distance = Float(state.distance)
         // Only a finished run settles the car; a paused one freezes mid-move.
         let settled = state.phase == .over
-        syncCar(state.car, settled: settled, boosting: state.isBoosting, travelled: distance - lastDistance)
+        let blend = Float(state.phase == .over ? 0 : state.boostBlend)
+        syncCar(state.car, settled: settled, boostBlend: blend, travelled: distance - lastDistance)
         lastDistance = distance
         syncObstacles(state.track.obstacles, distance: distance, elapsed: state.elapsed)
-        syncRings(state.track.rings, distance: distance, time: Float(state.elapsed))
         track.scroll(distance: distance)
-        effects.update(distance: distance, speed: Float(state.currentSpeed), speedFraction: speedFraction(state), boosting: state.isBoosting)
+        effects.update(distance: distance, speed: Float(state.currentSpeed), speedFraction: speedFraction(state), boostBlend: blend)
+        var nightAccent: Float = 0
         if sunsetActive {
             sunset.scroll(distance: distance)
             let tod = sunset.updateTimeOfDay(state.progression.timeOfDay)
+            nightAccent = tod.nightAccent
             effects.setNightAccent(tod.nightAccent)
             updateCarLights(intensity: tod.nightAccent)
         }
-        car.updateRearJets(active: state.isBoosting && state.phase == .running, time: Float(state.elapsed))
+        syncRings(state.track.rings, distance: distance, time: Float(state.elapsed), nightAccent: nightAccent)
+        car.updateRearJets(blend: state.phase == .running ? blend : 0, time: Float(state.elapsed))
         syncCamera(state)
         recordFrame(dt, state: state)
     }
 
     // MARK: - Per frame
 
-    private func syncCar(_ carState: Car, settled: Bool, boosting: Bool, travelled: Float) {
-        car.setBoostGlow(boosting && !settled)
+    private func syncCar(_ carState: Car, settled: Bool, boostBlend: Float, travelled: Float) {
+        car.setBoostGlow(boostBlend > 0.5 && !settled)
         if settled {
             // The run ended mid-move: put the car level in its lane.
             carRoot.position = [Float(config.laneOffset(Double(carState.lane))), 0, 0]
@@ -230,16 +234,18 @@ final class SceneRenderer {
         }
     }
 
-    private func syncRings(_ rings: [Ring], distance: Float, time: Float) {
+    private func syncRings(_ rings: [Ring], distance: Float, time: Float, nightAccent: Float) {
         var live = Set<Int>()
         for ring in rings {
             live.insert(ring.id)
             let entity = ringEntities[ring.id] ?? {
                 let made = makeRing()
+                if sunsetActive { sunset.attachReceiver(to: made) }
                 root.addChild(made)
                 ringEntities[ring.id] = made
                 return made
             }()
+            updateRingGlow(entity, nightAccent: nightAccent, time: time)
             entity.position = [Float(config.laneOffset(Double(ring.lane))), 1.6, -(Float(ring.z) - distance)]
             // Placeholder rings spin; the real ring has a fixed design, so it only bobs a little.
             if library.templates[.ring] == nil {
@@ -255,12 +261,64 @@ final class SceneRenderer {
     }
 
     private func makeRing() -> Entity {
+        let wrapper = Entity()
+        wrapper.name = "ring"
         if let model = library.clone(.ring) {
-            let wrapper = Entity()
             wrapper.addChild(model)
-            return wrapper
+        } else {
+            wrapper.addChild(palette.makeRing())
         }
-        return palette.makeRing()
+        // Neon look: a bright electric-cyan core ring hugging the rim plus a soft outer halo,
+        // both unlit so they stay luminous when the scene lighting drops at dusk and night.
+        let core = ModelEntity(mesh: ScenePalette.torus(major: 1.40, minor: 0.075), materials: [UnlitMaterial(color: .cyan)])
+        core.name = Self.ringCoreName
+        wrapper.addChild(core)
+        var haloMaterial = UnlitMaterial(color: .cyan)
+        haloMaterial.blending = .transparent(opacity: 0.3)
+        let halo = ModelEntity(mesh: ScenePalette.torus(major: 1.52, minor: 0.30), materials: [haloMaterial])
+        halo.name = Self.ringHaloName
+        wrapper.addChild(halo)
+        var innerMaterial = UnlitMaterial(color: .cyan)
+        innerMaterial.blending = .transparent(opacity: 0.2)
+        let inner = ModelEntity(mesh: ScenePalette.torus(major: 1.22, minor: 0.16), materials: [innerMaterial])
+        inner.name = Self.ringInnerName
+        wrapper.addChild(inner)
+        return wrapper
+    }
+
+    private static let ringCoreName = "ring_neon_core"
+    private static let ringHaloName = "ring_neon_halo"
+    private static let ringInnerName = "ring_neon_inner"
+
+    /// Brightens the neon ring with the night factor and adds a gentle pulse so it reads from far away.
+    private func updateRingGlow(_ ring: Entity, nightAccent: Float, time: Float) {
+        let night = min(1, max(0, nightAccent))
+        let pulse = 0.5 + 0.5 * sin(time * 4.2 + ring.position.z * 0.05)
+        if let core = ring.findEntity(named: Self.ringCoreName) as? ModelEntity {
+            let color = UIColor(
+                red: CGFloat(0.10 + 0.55 * night),
+                green: CGFloat(1.0),
+                blue: CGFloat(0.86 + 0.14 * night),
+                alpha: 1
+            )
+            core.model?.materials = [UnlitMaterial(color: color)]
+            let grow = 1 + 0.10 * night + 0.03 * pulse
+            core.scale = [grow, grow, 1]
+        }
+        if let halo = ring.findEntity(named: Self.ringHaloName) as? ModelEntity {
+            var material = UnlitMaterial(color: UIColor(red: 0.15, green: 0.95, blue: 1.0, alpha: 1))
+            let opacity = 0.26 + 0.40 * night + 0.06 * pulse
+            material.blending = .transparent(opacity: .init(floatLiteral: min(0.8, opacity)))
+            halo.model?.materials = [material]
+            let grow = 1 + 0.18 * night + 0.04 * pulse
+            halo.scale = [grow, grow, 1]
+        }
+        if let inner = ring.findEntity(named: Self.ringInnerName) as? ModelEntity {
+            var material = UnlitMaterial(color: UIColor(red: 0.35, green: 1.0, blue: 0.80, alpha: 1))
+            let opacity = 0.16 + 0.30 * night
+            material.blending = .transparent(opacity: .init(floatLiteral: opacity))
+            inner.model?.materials = [material]
+        }
     }
 
     /// 0 at start speed, 1 at top boosted speed.
@@ -421,8 +479,8 @@ private struct CarVisual {
         for wheel in wheels { wheel.orientation = spin }
     }
 
-    mutating func updateRearJets(active: Bool, time: Float) {
-        rearJets.update(active: active, time: time)
+    mutating func updateRearJets(blend: Float, time: Float) {
+        rearJets.update(blend: blend, time: time)
     }
 
     /// Side thruster strengths are 0...1. The placeholder car shows them on its side blocks.
@@ -527,6 +585,7 @@ struct RearJets {
     private var plumes: [Entity] = []
     private var emitters: [Entity] = []
     private var wasActive = false
+    private var lastLevel = -1
 
     init() {}
 
@@ -578,22 +637,27 @@ struct RearJets {
         return particles
     }
 
-    mutating func update(active: Bool, time: Float) {
-        if active != wasActive {
+    /// blend is boost power 0...1. Plumes grow in and fade out with it instead of popping.
+    mutating func update(blend: Float, time: Float) {
+        let level = Int((min(1, max(0, blend)) * 40).rounded())
+        let active = level > 0
+        if active != wasActive || level != lastLevel {
             for plume in plumes { plume.isEnabled = active }
             for emitter in emitters {
                 guard var component = emitter.components[ParticleEmitterComponent.self] else { continue }
                 component.isEmitting = active
+                component.mainEmitter.birthRate = 160 * blend
                 emitter.components.set(component)
             }
             wasActive = active
+            lastLevel = level
         }
         guard active else { return }
-        // Subtle high-frequency pulse: length along local +Y, a little width.
+        let power = Float(level) / 40
         for (index, plume) in plumes.enumerated() {
             let phase = time * 55 + Float(index) * 1.7
-            let length = 1 + 0.14 * sin(phase)
-            let width = 1 + 0.06 * sin(phase * 1.3 + 0.8)
+            let length = (0.25 + 0.75 * power) * (1 + 0.14 * sin(phase))
+            let width = (0.55 + 0.45 * power) * (1 + 0.06 * sin(phase * 1.3 + 0.8))
             plume.scale = [width, length, width]
         }
     }

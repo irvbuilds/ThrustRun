@@ -17,6 +17,9 @@ public struct RunState: Sendable, Equatable {
     /// Thruster meter, 0...config.maxThrust. Starts full.
     public private(set) var thrust: Double
     public private(set) var isBoosting = false
+    /// Boost power, 0...1. Ramps up over config.boostRampUp while boosting and eases down over
+    /// config.boostRampDown after release, so speed and effects never snap between normal and boost.
+    public private(set) var boostBlend = 0.0
     private var boostWasHeld = false
 
     public init(config: RunConfig = RunConfig(), seed: UInt64) {
@@ -55,7 +58,7 @@ public struct RunState: Sendable, Equatable {
 
     /// How fast the world is moving right now, including speed tier and boost.
     public var currentSpeed: Double {
-        isBoosting ? effectiveBaseSpeed * config.boostMultiplier : effectiveBaseSpeed
+        effectiveBaseSpeed * (1 + (config.boostMultiplier - 1) * boostBlend)
     }
 
     /// Spawn horizon scaled with the active speed tier so warning time stays constant.
@@ -97,6 +100,7 @@ public struct RunState: Sendable, Equatable {
 
         apply(input, events: &events)
         updateBoost(held: boosting, dt: dt, events: &events)
+        updateBoostBlend(dt: dt)
         advanceCar(dt: dt, events: &events)
 
         speed = min(config.maxSpeed, speed + config.acceleration * dt)
@@ -186,6 +190,21 @@ public struct RunState: Sendable, Equatable {
         boostWasHeld = held
         if isBoosting, !wasBoosting { events.append(.boostStarted) }
         if !isBoosting, wasBoosting { events.append(.boostEnded) }
+    }
+
+    /// Puts boost at full power immediately, without advancing time or distance.
+    mutating func warmUpBoostForTesting() {
+        isBoosting = true
+        boostWasHeld = true
+        boostBlend = 1
+    }
+
+    private mutating func updateBoostBlend(dt: Double) {
+        if isBoosting {
+            boostBlend = min(1, boostBlend + dt / max(1e-6, config.boostRampUp))
+        } else if boostBlend > 0 {
+            boostBlend = max(0, boostBlend - dt / max(1e-6, config.boostRampDown))
+        }
     }
 
     private mutating func advanceCar(dt: Double, events: inout [RunEvent]) {

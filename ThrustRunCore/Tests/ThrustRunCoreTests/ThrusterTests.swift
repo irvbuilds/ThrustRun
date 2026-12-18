@@ -137,6 +137,11 @@ struct BoostTests {
         let events = state.step(dt: frame, input: .none, boosting: true)
         #expect(events.contains(.boostStarted))
         #expect(state.isBoosting)
+        // Boost ramps in over boostRampUp (0.18 s) instead of snapping to 1.5x on the first frame.
+        #expect(state.currentSpeed > state.speed)
+        #expect(state.currentSpeed < state.speed * 1.5)
+        for _ in 0..<12 { state.step(dt: frame, input: .none, boosting: true) }
+        #expect(state.boostBlend == 1)
         #expect(abs(state.currentSpeed - state.speed * 1.5) < 1e-9)
     }
 
@@ -163,6 +168,8 @@ struct BoostTests {
         #expect(state.thrust == 0)
         #expect(!state.isBoosting)
         #expect(events.contains(.boostEnded))
+        for _ in 0..<30 { state.step(dt: frame, input: .none) }
+        #expect(state.boostBlend == 0)
         #expect(state.currentSpeed == state.speed)
     }
 
@@ -177,9 +184,14 @@ struct BoostTests {
 
     @Test func releasingBoostReturnsToBaseSpeed() {
         var state = runningState()
-        state.step(dt: frame, input: .none, boosting: true)
+        for _ in 0..<12 { state.step(dt: frame, input: .none, boosting: true) }
+        #expect(state.boostBlend == 1)
         let events = state.step(dt: frame, input: .none, boosting: false)
         #expect(events.contains(.boostEnded))
+        // Boost eases out over boostRampDown (0.40 s): still above base speed right after release.
+        #expect(state.currentSpeed > state.speed)
+        for _ in 0..<30 { state.step(dt: frame, input: .none) }
+        #expect(state.boostBlend == 0)
         #expect(state.currentSpeed == state.speed)
     }
 }

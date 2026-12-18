@@ -122,7 +122,8 @@ final class SpeedEffects {
     }
 
     /// `speed` is the current speed in m/s; `speedFraction` is 0 at start speed and 1 at top boosted speed.
-    func update(distance: Float, speed: Float, speedFraction: Float, boosting: Bool) {
+    /// boostBlend is 0 at normal speed and 1 at full boost, ramping between them.
+    func update(distance: Float, speed: Float, speedFraction: Float, boostBlend: Float) {
         for (entity, along) in posts {
             entity.position.z = wrapped(along, distance: distance, span: postSpan)
         }
@@ -131,8 +132,8 @@ final class SpeedEffects {
         }
 
         let base = max(0, (speedFraction - 0.15) / 0.85)
-        let visible = min(streaks.count, Int(Float(streaks.count) * 0.6 * base) + (boosting ? streaks.count / 2 : 0))
-        let length = max(1, speed.squareRoot() * (boosting ? 0.8 : 0.55))
+        let visible = min(streaks.count, Int(Float(streaks.count) * 0.6 * base) + Int(Float(streaks.count / 2) * boostBlend))
+        let length = max(1, speed.squareRoot() * (0.55 + 0.25 * boostBlend))
         for (index, item) in streaks.enumerated() {
             let shown = index < visible
             item.entity.isEnabled = shown
