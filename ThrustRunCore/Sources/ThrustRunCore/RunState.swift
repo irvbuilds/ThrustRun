@@ -5,9 +5,9 @@ public struct RunState: Sendable, Equatable {
 
     public private(set) var phase: RunPhase = .ready
     public private(set) var timeLeft: Double
-    /// Base speed, which ramps over time and drops on a crash. Boost multiplies it; see currentSpeed.
+    /// Base speed, which ramps over time and drops on a crash. Speed tiers and boost multiply it; see currentSpeed.
     public private(set) var speed: Double
-    public private(set) var distance = 0.0
+    public private(set) var distance: Double
     public private(set) var elapsed = 0.0
     public private(set) var car: Car
     /// Public so tests and tutorials can place items by hand.
@@ -24,19 +24,44 @@ public struct RunState: Sendable, Equatable {
         self.seed = seed
         timeLeft = config.startTime
         speed = config.startSpeed
+        distance = max(0, config.startDistance)
         thrust = config.maxThrust
         car = Car(lane: config.centerLane)
-        track = Track(seed: seed, firstRowZ: config.safeStart)
+        let progression = ProgressionState.evaluate(distance: distance, config: config)
+        track = Track(seed: seed, firstRowZ: distance + config.safeStart)
         if config.generatesTrack {
-            track.generate(through: config.spawnAhead, speed: speed, config: config)
+            let spawnAhead = config.spawnAhead * progression.speedMultiplier
+            track.generate(through: distance + spawnAhead, speed: speed * progression.speedMultiplier, config: config)
         }
     }
 
     /// Score is whole meters driven.
     public var score: Int { Int(distance) }
 
-    /// How fast the world is moving right now, including boost.
-    public var currentSpeed: Double { isBoosting ? speed * config.boostMultiplier : speed }
+    /// Distance-driven progression (2,500 m obstacle tier, 7,500 m time-of-day, 10,000 m speed tier).
+    public var progression: ProgressionState {
+        ProgressionState.evaluate(distance: distance, config: config)
+    }
+
+    /// Screen-edge danger aura state driven by remaining clock time.
+    public var dangerAura: DangerAuraState {
+        DangerAuraState.evaluate(timeLeft: timeLeft, phase: phase)
+    }
+
+    /// Base speed scaled by the active 10,000 m speed tier (without boost).
+    public var effectiveBaseSpeed: Double {
+        speed * progression.speedMultiplier
+    }
+
+    /// How fast the world is moving right now, including speed tier and boost.
+    public var currentSpeed: Double {
+        isBoosting ? effectiveBaseSpeed * config.boostMultiplier : effectiveBaseSpeed
+    }
+
+    /// Spawn horizon scaled with the active speed tier so warning time stays constant.
+    public var effectiveSpawnAhead: Double {
+        config.spawnAhead * progression.speedMultiplier
+    }
 
     /// Thrust as 0...1, for meters and accessibility values.
     public var thrustFraction: Double { thrust / config.maxThrust }
@@ -62,12 +87,13 @@ public struct RunState: Sendable, Equatable {
         return [.resumed]
     }
 
-    /// Advances the run by \`dt\` seconds and returns what happened.
-    /// \`boosting\` is whether the boost control is held this frame.
+    /// Advances the run by `dt` seconds and returns what happened.
+    /// `boosting` is whether the boost control is held this frame.
     @discardableResult
     public mutating func step(dt: Double, input: RunInput, boosting: Bool = false) -> [RunEvent] {
         guard phase == .running, dt > 0 else { return [] }
         var events: [RunEvent] = []
+        let previousProgression = progression
 
         apply(input, events: &events)
         updateBoost(held: boosting, dt: dt, events: &events)
@@ -77,6 +103,14 @@ public struct RunState: Sendable, Equatable {
         let previous = distance
         distance += currentSpeed * dt
         elapsed += dt
+
+        let nextProgression = progression
+        if nextProgression.timeOfDay.activePhase != previousProgression.timeOfDay.activePhase {
+            events.append(.sceneryChanged(nextProgression.timeOfDay.activePhase))
+        }
+        if nextProgression.speedTier != previousProgression.speedTier {
+            events.append(.speedTierChanged(nextProgression.speedTier))
+        }
 
         resolveCollisions(between: previous, and: distance, events: &events)
 
@@ -92,7 +126,11 @@ public struct RunState: Sendable, Equatable {
         }
 
         if config.generatesTrack {
-            track.generate(through: distance + config.spawnAhead, speed: speed, config: config)
+            track.generate(
+                through: distance + effectiveSpawnAhead,
+                speed: effectiveBaseSpeed,
+                config: config
+            )
         }
         track.prune(before: distance - config.despawnBehind)
         return events
@@ -173,8 +211,17 @@ public struct RunState: Sendable, Equatable {
         // at 450 m/s a 30 fps frame moves 15 m, and testing only the end position could step over one.
         let passed = { (z: Double) in z > start && z <= end }
 
-        for obstacle in track.obstacles where passed(obstacle.z) && obstacle.lane == lane {
-            if obstacle.kind == .lowBarrier && car.isAirborne { continue }
+        for obstacle in track.obstacles where passed(obstacle.z) {
+            let obstacleLane = obstacle.occupiedLane(at: elapsed, laneCount: config.laneCount)
+            guard obstacleLane == lane else { continue }
+            switch obstacle.kind {
+            case .lowBarrier, .sweeper:
+                if car.isAirborne { continue }
+            case .overheadBeam:
+                if !car.isAirborne { continue }
+            case .wall:
+                break
+            }
             track.removeObstacle(id: obstacle.id)
             timeLeft -= config.crashPenalty
             speed = max(config.minSpeed, speed * config.crashSpeedFactor)

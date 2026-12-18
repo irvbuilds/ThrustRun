@@ -31,6 +31,8 @@ public enum RunEvent: Sendable, Equatable {
     case blocked(RunInput)
     case boostStarted
     case boostEnded
+    case sceneryChanged(TimeOfDayPhase)
+    case speedTierChanged(Int)
     case paused
     case resumed
     case ended

@@ -27,6 +27,15 @@ public struct RunConfig: Sendable, Equatable {
     public var ringThrustRefill = 15.0
     public var boostMultiplier = 1.5
 
+    /// Distance progression tuning.
+    public var startDistance = 0.0
+    public var obstacleTierInterval = 2_500.0
+    public var sceneryPhaseInterval = 7_500.0
+    public var sceneryTransitionSpan = 700.0
+    public var speedTierInterval = 10_000.0
+    public var speedTierStep = 0.15
+    public var maxSpeedTier = 4
+
     /// No obstacles before this distance, so the player gets a moment to settle in (1.8 s at the start speed).
     public var safeStart = 180.0
     /// How far ahead the track is built. At top boosted speed (450 m/s) that's about 1.8 s of warning.

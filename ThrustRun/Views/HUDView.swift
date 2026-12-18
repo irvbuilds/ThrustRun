@@ -1,17 +1,25 @@
 import SwiftUI
+import ThrustRunCore
 
 struct HUDView: View {
     let readout: HUDReadout
     let blockedCount: Int
+    let calloutText: String?
     let pause: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .top) {
-                Stat(title: "Time", value: Text(readout.secondsLeft, format: .number.precision(.fractionLength(1))))
-                    .foregroundStyle(readout.secondsLeft <= 5 ? Color.red : Color.primary)
-                    .accessibilityLabel(Text("Time left"))
-                    .accessibilityValue(Text("\(Int(readout.secondsLeft.rounded(.up))) seconds"))
+                Stat(
+                    title: "Time",
+                    value: Text(readout.secondsLeft, format: .number.precision(.fractionLength(1))),
+                    isUrgent: readout.dangerAura.isCritical
+                )
+                .foregroundStyle(readout.dangerAura.isActive ? Color.red : Color.primary)
+                .scaleEffect(readout.dangerAura.isCritical ? 1.08 : 1.0)
+                .animation(.easeInOut(duration: 0.2), value: readout.dangerAura.isCritical)
+                .accessibilityLabel(Text("Time left"))
+                .accessibilityValue(Text("\(Int(readout.secondsLeft.rounded(.up))) seconds"))
                 Spacer()
                 Stat(title: "Speed", value: Text("\(readout.kilometersPerHour) km/h"))
                     .accessibilityLabel(Text("Speed"))
@@ -34,9 +42,22 @@ struct HUDView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Pause"))
             }
+            if let calloutText {
+                Text(calloutText)
+                    .font(.caption.weight(.heavy))
+                    .tracking(1.4)
+                    .foregroundStyle(.white)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 14)
+                    .background(.ultraThinMaterial, in: .capsule)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
             Spacer()
         }
         .padding(.horizontal)
+        .animation(.easeInOut(duration: 0.25), value: calloutText)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
@@ -82,6 +103,7 @@ private struct ThrustMeter: View {
 private struct Stat: View {
     let title: LocalizedStringKey
     let value: Text
+    var isUrgent = false
 
     var body: some View {
         VStack(spacing: 2) {
@@ -97,6 +119,10 @@ private struct Stat: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
         .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.red.opacity(isUrgent ? 0.85 : 0), lineWidth: 2)
+        )
         .accessibilityElement(children: .ignore)
     }
 }

@@ -1,24 +1,37 @@
 import CoreGraphics
 import Foundation
 import RealityKit
+import ThrustRunCore
 import UIKit
 
-/// Hazy Sunset Skyway & Coastal Cliffs: sunset sky, the sea below the viaduct,
-/// image-based sunset lighting, and pooled cliff and sea-stack scenery beside the track.
+/// Hazy Sunset Skyway & Coastal Cliffs with dynamic 6-phase Time-of-Day transitions
+/// (Sunset -> Dusk -> Night -> Dawn -> Sunrise -> Day), procedural stars & track guide strips at night,
+/// image-based lighting, and pooled cliff and sea-stack scenery beside the track.
 @MainActor
 final class SunsetScenery {
-    /// Unit vector pointing toward the sun (Mesh: 3.2 degrees up, 11 degrees left of -Z).
+    /// Unit vector pointing toward the default sunset sun.
     static let sunDirection = SIMD3<Float>(-0.1905, 0.0558, -0.9801)
-
-    /// Display colors sampled from Mesh's hero preview.
-    static let horizonColor = SIMD3<Float>(0.98, 0.62, 0.36)      // glowing amber horizon
-    static let hazeColor = SIMD3<Float>(0.93, 0.58, 0.45)         // coral haze above the horizon
-    static let midSkyColor = SIMD3<Float>(0.80, 0.55, 0.58)       // dusty rose mid sky
-    static let zenithColor = SIMD3<Float>(0.62, 0.48, 0.62)       // dusk mauve zenith
-    static let seaColor = SIMD3<Float>(0.40, 0.26, 0.30)
 
     private let root = Entity()
     private var rocks: [Rock] = []
+    private var skyDomeEntity: ModelEntity?
+    private var seaEntity: ModelEntity?
+    private var haloEntity: ModelEntity?
+    private var sunEntity: ModelEntity?
+    private var sunLight: DirectionalLight?
+    private var fillLight: DirectionalLight?
+    private var skyFillLight: DirectionalLight?
+    private var iblEntity: Entity?
+    private var environmentResource: EnvironmentResource?
+    private var guideStrips: [ModelEntity] = []
+    private var lastSkyKey: SkyCacheKey?
+
+    private struct SkyCacheKey: Equatable {
+        let from: TimeOfDayPhase
+        let to: TimeOfDayPhase
+        let step: Int
+    }
+
     /// Scenery reaches about 1,010 m ahead, past the 800 m spawn distance and short of the 900 m sky dome.
     private let rockSpan: Float = 1080
     /// Rocks wrap this far behind the car, so a long cliff never vanishes while still beside it.
@@ -41,7 +54,7 @@ final class SunsetScenery {
         let along: Float
     }
 
-    /// 18 deterministic pieces, alternating sides, spread over the 1,080 m span (about one every 60 m, as before).
+    /// 18 deterministic pieces, alternating sides, spread over the 1,080 m span.
     static let layout: [Placement] = {
         let kinds: [ModelAsset] = [.cliffSunsetA, .seastackSunsetA, .cliffSunsetB, .cliffSunsetA, .cliffSunsetB, .seastackSunsetA]
         var result: [Placement] = []
@@ -69,13 +82,11 @@ final class SunsetScenery {
         return placement.side < 0 ? -(pivot + maxX) : pivot + minX
     }
 
-    /// X range of a bounding box after scaling and turning around Y.
     private static func rotatedXRange(_ bounds: BoundingBox, yaw: Float, scale: Float) -> (Float, Float) {
         let c = cos(yaw), s = sin(yaw)
         var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
         for x in [bounds.min.x, bounds.max.x] {
             for z in [bounds.min.z, bounds.max.z] {
-                // Rotation around +Y by yaw: x' = cos * x + sin * z.
                 let rx = (c * x + s * z) * scale
                 lo = min(lo, rx)
                 hi = max(hi, rx)
@@ -86,47 +97,150 @@ final class SunsetScenery {
 
     // MARK: - Build
 
-    /// Adds the sky, sea, sun, and lights.
+    /// Adds the sky, sea, sun/moon, lights, and night-time track edge guide strips.
     func buildBackdrop(in parent: Entity) {
         root.name = "sunset_backdrop"
         parent.addChild(root)
 
-        if let sky = Self.skyDome() { root.addChild(sky) }
+        let initial = TimeOfDayPalette.palette(for: .sunset)
 
-        let sea = ModelEntity(mesh: .generatePlane(width: 3000, depth: 3000), materials: [UnlitMaterial(color: Self.uiColor(Self.seaColor))])
+        if let sky = Self.skyDome(palette: initial) {
+            skyDomeEntity = sky
+            root.addChild(sky)
+        }
+
+        let sea = ModelEntity(mesh: .generatePlane(width: 3000, depth: 3000), materials: [UnlitMaterial(color: Self.uiColor(initial.sea))])
         sea.position = [0, -33, -600]
+        seaEntity = sea
         root.addChild(sea)
 
-        // Soft sun disc low on the horizon, just left of the road's vanishing point.
-        var haloMaterial = UnlitMaterial(color: Self.uiColor(SIMD3<Float>(1.0, 0.74, 0.48)))
-        haloMaterial.blending = .transparent(opacity: 0.30)
+        var haloMaterial = UnlitMaterial(color: Self.uiColor(initial.haloColor))
+        haloMaterial.blending = .transparent(opacity: .init(floatLiteral: initial.haloOpacity))
         let halo = ModelEntity(mesh: .generateSphere(radius: 46), materials: [haloMaterial])
-        halo.position = Self.sunDirection * 820
+        halo.position = initial.celestialDirection * 820
+        haloEntity = halo
         root.addChild(halo)
-        let sun = ModelEntity(mesh: .generateSphere(radius: 15), materials: [UnlitMaterial(color: Self.uiColor(SIMD3<Float>(1.0, 0.93, 0.78)))])
-        sun.position = Self.sunDirection * 810
+
+        let sun = ModelEntity(mesh: .generateSphere(radius: 15), materials: [UnlitMaterial(color: Self.uiColor(initial.celestialColor))])
+        sun.position = initial.celestialDirection * 810
+        sunEntity = sun
         root.addChild(sun)
-        print("[ThrustRun] sunset sky: dome radius \(Self.domeRadius), sun at \(Self.sunDirection * 810), horizon \(Self.skyColor(elevation: 0)), zenith \(Self.skyColor(elevation: 60))")
 
-        // Low sun ahead of the car, warm.
-        let sunLight = DirectionalLight()
-        sunLight.light.intensity = 4200
-        sunLight.light.color = .init(red: 1.0, green: 0.82, blue: 0.64, alpha: 1)
-        sunLight.look(at: .zero, from: Self.sunDirection * 100, relativeTo: nil)
-        root.addChild(sunLight)
+        let key = DirectionalLight()
+        key.light.intensity = initial.sunLightIntensity
+        key.light.color = Self.uiColor(initial.sunLightColor)
+        key.look(at: .zero, from: initial.celestialDirection * 100, relativeTo: nil)
+        sunLight = key
+        root.addChild(key)
 
-        // Fill from behind the camera so the roadster's rear stays readable against the bright horizon.
         let fill = DirectionalLight()
-        fill.light.intensity = 2600
-        fill.light.color = .init(red: 0.95, green: 0.86, blue: 0.86, alpha: 1)
+        fill.light.intensity = initial.fillLightIntensity
+        fill.light.color = Self.uiColor(initial.fillLightColor)
         fill.look(at: .zero, from: [2, 5, 9], relativeTo: nil)
+        fillLight = fill
         root.addChild(fill)
 
         let skyFill = DirectionalLight()
-        skyFill.light.intensity = 900
-        skyFill.light.color = .init(red: 0.86, green: 0.80, blue: 0.92, alpha: 1)
+        skyFill.light.intensity = initial.skyFillIntensity
+        skyFill.light.color = Self.uiColor(initial.skyFillColor)
         skyFill.look(at: .zero, from: [-6, 9, 2], relativeTo: nil)
+        skyFillLight = skyFill
         root.addChild(skyFill)
+
+        // Glowing cyan/amber track edge guide strips that illuminate during Dusk, Night, and Dawn.
+        let stripMesh = MeshResource.generateBox(width: 0.14, height: 0.05, depth: 920)
+        for side: Float in [-1, 1] {
+            let strip = ModelEntity(mesh: stripMesh, materials: [UnlitMaterial(color: .cyan)])
+            strip.position = [side * 4.85, 0.05, -430]
+            strip.isEnabled = false
+            root.addChild(strip)
+            guideStrips.append(strip)
+        }
+        // Subtle inner lane divider accents for night readability.
+        let dividerMesh = MeshResource.generateBox(width: 0.07, height: 0.03, depth: 920)
+        for x: Float in [-1.5, 1.5] {
+            let divider = ModelEntity(mesh: dividerMesh, materials: [UnlitMaterial(color: .init(red: 1.0, green: 0.72, blue: 0.25, alpha: 1))])
+            divider.position = [x, 0.03, -430]
+            divider.isEnabled = false
+            root.addChild(divider)
+            guideStrips.append(divider)
+        }
+
+        lastSkyKey = SkyCacheKey(from: .sunset, to: .dusk, step: 0)
+    }
+
+    /// Smoothly updates sky, sea, celestial disc, lighting, IBL, and night accents for the current distance.
+    @discardableResult
+    func updateTimeOfDay(_ sample: TimeOfDaySample) -> TimeOfDayPalette {
+        let palette = TimeOfDayPalette.blended(for: sample)
+        let step = Int((sample.blend * 40).rounded())
+        let key = SkyCacheKey(from: sample.from, to: sample.to, step: step)
+
+        if key != lastSkyKey {
+            lastSkyKey = key
+            applyVisuals(palette)
+        }
+        return palette
+    }
+
+    private func applyVisuals(_ palette: TimeOfDayPalette) {
+        if let sky = skyDomeEntity,
+           let image = Self.gradientImage(palette: palette),
+           let texture = try? TextureResource(image: image, withName: "tod_sky", options: .init(semantic: .color)) {
+            var material = UnlitMaterial(texture: texture)
+            material.faceCulling = .front
+            sky.model?.materials = [material]
+        }
+
+        if let sea = seaEntity {
+            sea.model?.materials = [UnlitMaterial(color: Self.uiColor(palette.sea))]
+        }
+
+        if let halo = haloEntity {
+            halo.position = palette.celestialDirection * 820
+            var haloMat = UnlitMaterial(color: Self.uiColor(palette.haloColor))
+            haloMat.blending = .transparent(opacity: .init(floatLiteral: palette.haloOpacity))
+            halo.model?.materials = [haloMat]
+        }
+
+        if let sun = sunEntity {
+            sun.position = palette.celestialDirection * 810
+            sun.model?.materials = [UnlitMaterial(color: Self.uiColor(palette.celestialColor))]
+        }
+
+        if let key = sunLight {
+            key.light.intensity = palette.sunLightIntensity
+            key.light.color = Self.uiColor(palette.sunLightColor)
+            key.look(at: .zero, from: palette.celestialDirection * 100, relativeTo: nil)
+        }
+
+        if let fill = fillLight {
+            fill.light.intensity = palette.fillLightIntensity
+            fill.light.color = Self.uiColor(palette.fillLightColor)
+        }
+
+        if let skyFill = skyFillLight {
+            skyFill.light.intensity = palette.skyFillIntensity
+            skyFill.light.color = Self.uiColor(palette.skyFillColor)
+        }
+
+        if let ibl = iblEntity, let env = environmentResource {
+            ibl.components.set(ImageBasedLightComponent(source: .single(env), intensityExponent: palette.iblIntensityExponent))
+        }
+
+        let accent = palette.nightAccent
+        let showStrips = accent > 0.08
+        for (index, strip) in guideStrips.enumerated() {
+            strip.isEnabled = showStrips
+            guard showStrips else { continue }
+            let isOuter = index < 2
+            var mat = UnlitMaterial(color: isOuter
+                ? UIColor(red: 0.15, green: 0.90, blue: 1.0, alpha: 1)
+                : UIColor(red: 1.0, green: 0.70, blue: 0.22, alpha: 1))
+            let opacity = isOuter ? min(0.9, accent * 0.85) : min(0.45, accent * 0.40)
+            mat.blending = .transparent(opacity: .init(floatLiteral: opacity))
+            strip.model?.materials = [mat]
+        }
     }
 
     /// Places the cliff and sea-stack models beside the track. Missing models are skipped.
@@ -152,17 +266,24 @@ final class SunsetScenery {
 
     /// Applies the sunset environment map as image-based light to everything under the scene root.
     func applyImageBasedLight(_ environment: EnvironmentResource, to sceneRoot: Entity, intensityExponent: Float) {
+        environmentResource = environment
         let light = Entity()
         light.name = "sunset_ibl"
         light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: intensityExponent))
+        iblEntity = light
         root.addChild(light)
         Self.addReceivers(under: sceneRoot, light: light)
     }
 
     /// Models load after the backdrop, so call again once they are swapped in.
     func refreshReceivers(sceneRoot: Entity) {
-        guard let light = root.findEntity(named: "sunset_ibl") else { return }
+        guard let light = iblEntity ?? root.findEntity(named: "sunset_ibl") else { return }
         Self.addReceivers(under: sceneRoot, light: light)
+    }
+
+    func attachReceiver(to entity: Entity) {
+        guard let light = iblEntity ?? root.findEntity(named: "sunset_ibl") else { return }
+        Self.addReceivers(under: entity, light: light)
     }
 
     private static func addReceivers(under entity: Entity, light: Entity) {
@@ -182,9 +303,8 @@ final class SunsetScenery {
 
     // MARK: - Sky
 
-    /// Inward-facing cylinder around the scene with a vertical sunset gradient.
-    private static func skyDome() -> ModelEntity? {
-        guard let image = gradientImage(),
+    private static func skyDome(palette: TimeOfDayPalette) -> ModelEntity? {
+        guard let image = gradientImage(palette: palette),
               let texture = try? TextureResource(image: image, withName: "sunset_sky", options: .init(semantic: .color)) else {
             print("[ThrustRun] sunset sky texture failed")
             return nil
@@ -194,7 +314,6 @@ final class SunsetScenery {
         return ModelEntity(mesh: cylinder(radius: domeRadius, height: domeHeight, segments: 64), materials: [material])
     }
 
-    /// Dome spans y = -350...1050. v = 0 at the bottom, v = 1 at the top.
     private static let domeBottom: Float = -350
     private static let domeHeight: Float = 1400
     private static let domeRadius: Float = 900
@@ -223,44 +342,39 @@ final class SunsetScenery {
         return (try? MeshResource.generate(from: [descriptor])) ?? .generateSphere(radius: radius)
     }
 
-    private static func gradientImage() -> CGImage? {
-        let width = 4, height = 512
+    private static func gradientImage(palette: TimeOfDayPalette) -> CGImage? {
+        let hasStars = palette.nightAccent > 0.25
+        let width = hasStars ? 256 : 4
+        let height = 512
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         for row in 0..<height {
-            // Image rows run top to bottom, and RealityKit's v = 0 is the top of the image,
-            // which is the top of the dome.
             let v = 1 - Float(row) / Float(height - 1)
             let y = domeBottom + v * domeHeight
             let elevation = atan2(y, domeRadius) * 180 / .pi
-            let color = skyColor(elevation: elevation)
+            let color = palette.skyColor(elevation: elevation)
             context.setFillColor(CGColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1))
             context.fill(CGRect(x: 0, y: row, width: width, height: 1))
         }
-        return context.makeImage()
-    }
-
-    static func skyColor(elevation: Float) -> SIMD3<Float> {
-        let stops: [(Float, SIMD3<Float>)] = [
-            (-25, seaColor),
-            (-3, horizonColor),
-            (3, horizonColor),
-            (10, hazeColor),
-            (24, midSkyColor),
-            (50, zenithColor),
-        ]
-        if elevation <= stops[0].0 { return stops[0].1 }
-        for index in 1..<stops.count where elevation <= stops[index].0 {
-            let (e0, c0) = stops[index - 1]
-            let (e1, c1) = stops[index]
-            let t = (elevation - e0) / (e1 - e0)
-            let s = t * t * (3 - 2 * t)
-            return c0 + (c1 - c0) * s
+        if hasStars {
+            let starStrength = CGFloat(min(1, (palette.nightAccent - 0.25) / 0.75))
+            // Deterministic crisp starfield in the upper dome.
+            var seed: UInt64 = 0x57A8_2026_1337
+            for _ in 0..<180 {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                let sx = Int((seed >> 16) % UInt64(width))
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                let sy = Int((seed >> 16) % 210) // upper sky region
+                let brightness = 0.55 + 0.45 * CGFloat((seed >> 40) & 0xFF) / 255.0
+                let size: CGFloat = ((seed >> 32) & 0x7) == 0 ? 2 : 1
+                context.setFillColor(CGColor(srgbRed: 0.92 * brightness, green: 0.96 * brightness, blue: 1.0 * brightness, alpha: starStrength * brightness))
+                context.fill(CGRect(x: CGFloat(sx), y: CGFloat(sy), width: size, height: size))
+            }
         }
-        return stops[stops.count - 1].1
+        return context.makeImage()
     }
 
     static func uiColor(_ c: SIMD3<Float>) -> UIColor {

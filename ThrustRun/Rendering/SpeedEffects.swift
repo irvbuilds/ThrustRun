@@ -9,7 +9,9 @@ final class SpeedEffects {
     private var streaks: [(entity: ModelEntity, along: Float)] = []
     private var posts: [(entity: ModelEntity, along: Float)] = []
     private var arches: [(entity: Entity, along: Float)] = []
+    private var archBeacons: [ModelEntity] = []
     private var usesModelArches = false
+    private var lastBeaconLevel: Int = -1
 
     private let streakSpan: Float = 160
     private let postSpacing: Float = 8
@@ -21,13 +23,11 @@ final class SpeedEffects {
 
     init() {
         var rng = SystemRandomNumberGenerator()
-        // Warm gold-white streaks and amber posts sit well against the sunset sky.
         var streakMaterial = UnlitMaterial(color: .init(red: 1.0, green: 0.9, blue: 0.72, alpha: 1))
         streakMaterial.blending = .transparent(opacity: 0.55)
         let streakMesh = MeshResource.generateBox(width: 0.035, height: 0.035, depth: 1)
         for index in 0..<80 {
             let streak = ModelEntity(mesh: streakMesh, materials: [streakMaterial])
-            // Mostly beside the road, some overhead, never across the lanes at car height.
             let side: Float = index.isMultiple(of: 2) ? -1 : 1
             let overhead = index % 5 == 0
             let x = overhead ? Float.random(in: -6...6, using: &rng) : side * Float.random(in: 5.8...15, using: &rng)
@@ -67,19 +67,54 @@ final class SpeedEffects {
         }
     }
 
-    /// Swaps the magenta placeholder arches for the sunset suspension arch model, spaced every 90 m.
+    /// Swaps the magenta placeholder arches for the sunset suspension arch model, spaced every 90 m,
+    /// and attaches glowing beacons that illuminate during Dusk, Night, and Dawn.
     func useArchModel(_ template: Entity) {
         guard !usesModelArches else { return }
         for (entity, _) in arches { entity.removeFromParent() }
         arches.removeAll()
+        archBeacons.removeAll()
         let spacing: Float = 90
-        // The model's legs reach about 6 m behind its pivot and 9 m ahead, so wrap it further behind the car.
-        for index in 0..<Int(archSpan / spacing) {
+        let count = Int(archSpan / spacing)
+        let beaconMesh = MeshResource.generateBox(width: 0.24, height: 1.6, depth: 0.24, cornerRadius: 0.06)
+        let crownMesh = MeshResource.generateBox(width: 2.2, height: 0.16, depth: 0.22, cornerRadius: 0.04)
+        for index in 0..<count {
             let arch = template.clone(recursive: true)
+            for side: Float in [-1, 1] {
+                let beacon = ModelEntity(mesh: beaconMesh, materials: [UnlitMaterial(color: .init(red: 1.0, green: 0.68, blue: 0.22, alpha: 1))])
+                beacon.position = [side * 5.8, 3.8, 0]
+                beacon.isEnabled = false
+                arch.addChild(beacon)
+                archBeacons.append(beacon)
+            }
+            let crown = ModelEntity(mesh: crownMesh, materials: [UnlitMaterial(color: .init(red: 0.20, green: 0.92, blue: 1.0, alpha: 1))])
+            crown.position = [0, 7.2, 0]
+            crown.isEnabled = false
+            arch.addChild(crown)
+            archBeacons.append(crown)
+
             root.addChild(arch)
             arches.append((arch, Float(index) * spacing))
         }
         usesModelArches = true
+        lastBeaconLevel = -1
+    }
+
+    func setNightAccent(_ intensity: Float) {
+        let level = Int((min(1, max(0, intensity)) * 20).rounded())
+        guard level != lastBeaconLevel else { return }
+        lastBeaconLevel = level
+        let active = intensity > 0.08
+        for (index, beacon) in archBeacons.enumerated() {
+            beacon.isEnabled = active
+            guard active else { continue }
+            let isCrown = index % 3 == 2
+            var mat = UnlitMaterial(color: isCrown
+                ? .init(red: 0.20, green: 0.92, blue: 1.0, alpha: 1)
+                : .init(red: 1.0, green: 0.68, blue: 0.22, alpha: 1))
+            mat.blending = .transparent(opacity: .init(floatLiteral: min(0.95, intensity * 0.95)))
+            beacon.model?.materials = [mat]
+        }
     }
 
     func attach(to parent: Entity) {
@@ -95,11 +130,8 @@ final class SpeedEffects {
             entity.position.z = wrapped(along, distance: distance, span: archSpan, behind: usesModelArches ? 24 : behind)
         }
 
-        // Streaks appear from about 40% of top speed; boost adds a full set.
         let base = max(0, (speedFraction - 0.15) / 0.85)
         let visible = min(streaks.count, Int(Float(streaks.count) * 0.6 * base) + (boosting ? streaks.count / 2 : 0))
-        // Length grows with the square root of speed: at 2x speeds a linear length (up to ~34 m when
-        // boosted) smeared long streaks across the lanes. This tops out near 17 m.
         let length = max(1, speed.squareRoot() * (boosting ? 0.8 : 0.55))
         for (index, item) in streaks.enumerated() {
             let shown = index < visible
@@ -110,13 +142,13 @@ final class SpeedEffects {
         }
     }
 
-    /// Screen z for a piece placed `along` meters into a repeating span: it moves toward the camera 1:1 with distance.
     private func wrapped(_ along: Float, distance: Float, span: Float, behind: Float? = nil) -> Float {
         var ahead = (along - distance).truncatingRemainder(dividingBy: span)
         if ahead < 0 { ahead += span }
         return (behind ?? self.behind) - ahead
     }
 }
+
 
 /// Finds the Glow_ThrusterCore material on the rear thruster and swaps in a brighter one during boost.
 @MainActor

@@ -23,6 +23,9 @@ final class SceneRenderer {
     private let sunset = SunsetScenery()
     private var sunsetActive = false
     private let backdrop = Entity()
+    private var headlightBeams: [ModelEntity] = []
+    private var taillightGlows: [ModelEntity] = []
+    private var lastHeadlightLevel: Int = -1
 
     /// Height of the car's center of mass, the point the backflip turns around.
     private let pivotHeight: Float = 0.55
@@ -45,6 +48,7 @@ final class SceneRenderer {
         track = TrackVisual.placeholder(palette: palette, config: config)
         buildEnvironment()
         buildCar()
+        buildCarLights()
         effects.attach(to: root)
         root.addChild(camera)
     }
@@ -96,11 +100,16 @@ final class SceneRenderer {
         let settled = state.phase == .over
         syncCar(state.car, settled: settled, boosting: state.isBoosting, travelled: distance - lastDistance)
         lastDistance = distance
-        syncObstacles(state.track.obstacles, distance: distance)
+        syncObstacles(state.track.obstacles, distance: distance, elapsed: state.elapsed)
         syncRings(state.track.rings, distance: distance, time: Float(state.elapsed))
         track.scroll(distance: distance)
         effects.update(distance: distance, speed: Float(state.currentSpeed), speedFraction: speedFraction(state), boosting: state.isBoosting)
-        if sunsetActive { sunset.scroll(distance: distance) }
+        if sunsetActive {
+            sunset.scroll(distance: distance)
+            let tod = sunset.updateTimeOfDay(state.progression.timeOfDay)
+            effects.setNightAccent(tod.nightAccent)
+            updateCarLights(intensity: tod.nightAccent)
+        }
         car.updateRearJets(active: state.isBoosting && state.phase == .running, time: Float(state.elapsed))
         syncCamera(state)
         recordFrame(dt, state: state)
@@ -137,17 +146,19 @@ final class SceneRenderer {
         car.spinWheels(angle: wheelAngle)
     }
 
-    private func syncObstacles(_ obstacles: [Obstacle], distance: Float) {
+    private func syncObstacles(_ obstacles: [Obstacle], distance: Float, elapsed: Double) {
         var live = Set<Int>()
         for obstacle in obstacles {
             live.insert(obstacle.id)
             let entity = obstacleEntities[obstacle.id] ?? {
                 let made = makeObstacle(obstacle.kind)
+                if sunsetActive { sunset.attachReceiver(to: made) }
                 root.addChild(made)
                 obstacleEntities[obstacle.id] = made
                 return made
             }()
-            entity.position.x = Float(config.laneOffset(Double(obstacle.lane)))
+            let lanePos = obstacle.lateralLane(at: elapsed, laneCount: config.laneCount)
+            entity.position.x = Float(config.laneOffset(lanePos))
             entity.position.z = -(Float(obstacle.z) - distance)
         }
         for (id, entity) in obstacleEntities where !live.contains(id) {
@@ -157,13 +168,66 @@ final class SceneRenderer {
     }
 
     private func makeObstacle(_ kind: ObstacleKind) -> Entity {
-        let asset: ModelAsset = kind == .wall ? .wall : .lowBarrier
-        if let model = library.clone(asset) {
-            let wrapper = Entity()
-            wrapper.addChild(model)
-            return wrapper
+        switch kind {
+        case .wall:
+            if let model = library.clone(.wall) {
+                let wrapper = Entity()
+                wrapper.addChild(model)
+                return wrapper
+            }
+        case .lowBarrier:
+            if let model = library.clone(.lowBarrier) {
+                let wrapper = Entity()
+                wrapper.addChild(model)
+                return wrapper
+            }
+        case .overheadBeam, .sweeper:
+            break
         }
         return palette.makeObstacle(kind, laneWidth: Float(config.laneWidth))
+    }
+
+    private func buildCarLights() {
+        // Soft translucent forward headlight cones + rear taillight glow strips for Dusk/Night/Dawn.
+        let beamMesh = MeshResource.generateCone(height: 18.0, radius: 1.4)
+        for side: Float in [-0.62, 0.62] {
+            let beam = ModelEntity(mesh: beamMesh, materials: [UnlitMaterial(color: .white)])
+            beam.position = [side, -0.28, -11.2]
+            beam.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])
+            beam.scale = [1.0, 1.0, 0.18]
+            beam.isEnabled = false
+            carPivot.addChild(beam)
+            headlightBeams.append(beam)
+        }
+        let tailMesh = MeshResource.generateBox(width: 0.42, height: 0.12, depth: 0.08, cornerRadius: 0.03)
+        for side: Float in [-0.62, 0.62] {
+            let tail = ModelEntity(mesh: tailMesh, materials: [UnlitMaterial(color: .red)])
+            tail.position = [side, 0.08, 2.28]
+            tail.isEnabled = false
+            carPivot.addChild(tail)
+            taillightGlows.append(tail)
+        }
+    }
+
+    private func updateCarLights(intensity: Float) {
+        let level = Int((min(1, max(0, intensity)) * 20).rounded())
+        guard level != lastHeadlightLevel else { return }
+        lastHeadlightLevel = level
+        let active = intensity > 0.08
+        for beam in headlightBeams {
+            beam.isEnabled = active
+            guard active else { continue }
+            var mat = UnlitMaterial(color: .init(red: 0.94, green: 0.98, blue: 1.0, alpha: 1))
+            mat.blending = .transparent(opacity: .init(floatLiteral: min(0.16, intensity * 0.14)))
+            beam.model?.materials = [mat]
+        }
+        for tail in taillightGlows {
+            tail.isEnabled = active
+            guard active else { continue }
+            var mat = UnlitMaterial(color: .init(red: 1.0, green: 0.12, blue: 0.14, alpha: 1))
+            mat.blending = .transparent(opacity: .init(floatLiteral: min(0.95, intensity * 0.90)))
+            tail.model?.materials = [mat]
+        }
     }
 
     private func syncRings(_ rings: [Ring], distance: Float, time: Float) {
