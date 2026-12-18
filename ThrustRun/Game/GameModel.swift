@@ -11,6 +11,9 @@ struct HUDReadout: Equatable {
     /// Thruster meter, 0...100.
     var thrustPercent = 100
     var isBoosting = false
+    var dangerAura: DangerAuraState = .none
+    var timeOfDay: TimeOfDayPhase = .sunset
+    var speedTier = 0
 
     init() {}
 
@@ -20,6 +23,10 @@ struct HUDReadout: Equatable {
         meters = state.score
         thrustPercent = Int((state.thrustFraction * 100).rounded())
         isBoosting = state.isBoosting
+        dangerAura = state.dangerAura
+        let prog = state.progression
+        timeOfDay = prog.timeOfDay.activePhase
+        speedTier = prog.speedTier
     }
 
     var secondsLeft: Double { Double(tenthsLeft) / 10 }
@@ -39,6 +46,8 @@ final class GameModel {
     private(set) var blockedCount = 0
     /// Boost toggled on with the VoiceOver "Boost" action.
     private(set) var accessibilityBoost = false
+    /// Brief milestone callout toast shown when entering a new time-of-day phase or speed tier.
+    private(set) var calloutText: String?
 
     /// Read by the renderer every frame; not observed, so it doesn't redraw SwiftUI.
     @ObservationIgnored private(set) var state: RunState
@@ -46,6 +55,7 @@ final class GameModel {
     @ObservationIgnored private let options: LaunchOptions
     @ObservationIgnored private let store: BestScoreStore
     @ObservationIgnored private var demoClock = 0.0
+    @ObservationIgnored private var calloutRemaining = 0.0
     /// The finger on the play area, if any. Holding still in the bottom half boosts.
     @ObservationIgnored private var touch: TouchTracker?
 
@@ -66,9 +76,20 @@ final class GameModel {
         accessibilityBoost = false
         isNewBest = false
         demoClock = 0
+        calloutText = nil
+        calloutRemaining = 0
         phase = .running
         hud = HUDReadout(state)
-        log("start seed=\(state.seed)")
+        if options.config.startDistance >= options.config.sceneryPhaseInterval {
+            let prog = state.progression
+            let phaseName = prog.timeOfDay.activePhase.displayName
+            if prog.speedTier > 0 {
+                showCallout("\(phaseName) · TIER \(prog.speedTier + 1)")
+            } else {
+                showCallout(phaseName)
+            }
+        }
+        log("start seed=\(state.seed) startDistance=\(Int(options.config.startDistance))")
     }
 
     func send(_ input: RunInput) {
@@ -102,8 +123,8 @@ final class GameModel {
         state.pause()
         touch = nil
         accessibilityBoost = false
-        pendingInput = .none
         phase = .paused
+        hud = HUDReadout(state)
         log("paused")
     }
 
@@ -111,30 +132,33 @@ final class GameModel {
         guard phase == .paused else { return }
         state.resume()
         phase = .running
+        hud = HUDReadout(state)
         log("resumed")
     }
 
     func tick(dt: Double) {
         guard phase == .running else { return }
-        if let pauseAfter = options.pauseAfter, state.elapsed >= pauseAfter, state.elapsed - dt < pauseAfter {
-            pause()
-            return
+        let clamped = min(dt, 0.05)
+        touch?.advance(by: clamped)
+        if calloutRemaining > 0 {
+            calloutRemaining = max(0, calloutRemaining - clamped)
+            if calloutRemaining == 0 {
+                calloutText = nil
+            }
         }
-        touch?.advance(by: dt)
-        let input = nextInput(dt: dt)
+        let input = nextInput(dt: clamped)
+        let boosting = options.forceBoost || accessibilityBoost || (touch?.isBoosting ?? false)
+            || (options.autoplay && Autopilot.wantsBoost(state))
         pendingInput = .none
-        let held = touch?.isBoosting == true || accessibilityBoost
-        let boosting = options.forceBoost || (options.autoplay ? Autopilot.wantsBoost(state) : held)
-        // Clamp long frames (app switch, debugger) so one tick can't skip a whole row.
-        let events = state.step(dt: min(dt, 1.0 / 20), input: input, boosting: boosting)
+        let events = state.step(dt: clamped, input: input, boosting: boosting)
         for event in events { handle(event) }
-        let readout = HUDReadout(state)
-        if readout != hud { hud = readout }
+        let next = HUDReadout(state)
+        if next != hud { hud = next }
+        if let pauseAt = options.pauseAfter, state.elapsed >= pauseAt { pause() }
     }
 
     private func nextInput(dt: Double) -> RunInput {
         if options.demoAirDash {
-            // Jump, then fire an air dash 0.2 s later, every 3 s.
             let before = demoClock.truncatingRemainder(dividingBy: 3)
             demoClock += dt
             let now = demoClock.truncatingRemainder(dividingBy: 3)
@@ -155,11 +179,28 @@ final class GameModel {
             announce(String(localized: "Crash, minus 5 seconds"))
         case .blocked:
             blockedCount += 1
+        case .sceneryChanged(let phase):
+            showCallout("\(phase.displayName) · \(formatKm(state.distance))")
+        case .speedTierChanged(let tier):
+            showCallout("SPEED TIER \(tier + 1) · \(formatKm(state.distance))")
         case .ended:
             finish()
         case .started, .dashed, .airDashed, .jumped, .landed, .boostStarted, .boostEnded, .paused, .resumed:
             break
         }
+    }
+
+    private func showCallout(_ text: String) {
+        calloutText = text
+        calloutRemaining = 2.6
+    }
+
+    private func formatKm(_ meters: Double) -> String {
+        let km = meters / 1000.0
+        if abs(km - km.rounded()) < 0.05 {
+            return "\(Int(km.rounded())) KM"
+        }
+        return String(format: "%.1f KM", km)
     }
 
     private func finish() {
@@ -169,6 +210,8 @@ final class GameModel {
         bestScore = store.best
         touch = nil
         accessibilityBoost = false
+        calloutText = nil
+        calloutRemaining = 0
         phase = .over
         announce(String(localized: "Time's up. \(lastScore) meters."))
     }

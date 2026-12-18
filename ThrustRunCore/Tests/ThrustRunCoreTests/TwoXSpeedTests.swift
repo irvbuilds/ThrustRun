@@ -11,7 +11,10 @@ private func topSpeedRun(boosted: Bool = false) -> RunState {
     config.startSpeed = config.maxSpeed
     var state = RunState(config: config, seed: 1)
     state.start()
-    if boosted { state.step(dt: 1e-9, input: .none, boosting: true) }
+    if boosted {
+        // Boost ramps in over boostRampUp; start these full-power checks already at full boost.
+        state.warmUpBoostForTesting()
+    }
     return state
 }
 

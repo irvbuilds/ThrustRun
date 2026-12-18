@@ -11,11 +11,18 @@ struct GameScreen: View {
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
 
+            DangerAuraView(state: model.hud.dangerAura)
+
             if model.phase == .running {
                 SwipeControls(model: model)
             }
             if model.phase == .running || model.phase == .paused {
-                HUDView(readout: model.hud, blockedCount: model.blockedCount, pause: model.pause)
+                HUDView(
+                    readout: model.hud,
+                    blockedCount: model.blockedCount,
+                    calloutText: model.calloutText,
+                    pause: model.pause
+                )
             }
             if model.phase == .paused {
                 PauseView(resume: model.resume, restart: model.start)

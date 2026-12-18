@@ -84,6 +84,29 @@ struct TouchTrackerTests {
         #expect(!touch.isBoosting)
     }
 
+    @Test func boostStartsWithinTwoTenthsOfASecond() {
+        #expect(TouchTracker.Tuning().holdDelay <= 0.2)
+        var touch = bottomTouch()
+        var elapsed = 0.0
+        while !touch.isBoosting, elapsed < 0.5 {
+            touch.advance(by: 1.0 / 60)
+            elapsed += 1.0 / 60
+        }
+        #expect(touch.isBoosting)
+        #expect(elapsed <= 0.2 + 1e-9, "boost started after \(elapsed) s")
+    }
+
+    @Test func quickSwipeStillDashesWithoutBoosting() {
+        var touch = bottomTouch()
+        // A swipe that travels past the threshold within ~0.1 s dashes and never turns into a boost.
+        touch.advance(by: 0.05)
+        #expect(touch.move(dx: -36, dy: 4) == .dashLeft)
+        for _ in 0..<12 { touch.advance(by: 1.0 / 60) }
+        #expect(!touch.isBoosting)
+        #expect(touch.end(dx: -60, dy: 4) == .none)
+        #expect(!touch.isBoosting)
+    }
+
     @Test func holdDelayIsTunable() {
         var tuning = TouchTracker.Tuning()
         tuning.holdDelay = 0.3
