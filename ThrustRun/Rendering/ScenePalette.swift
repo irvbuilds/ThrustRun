@@ -21,8 +21,8 @@ struct ScenePalette {
     private let ringMesh = ScenePalette.torus(major: 1.3, minor: 0.14)
 
     func makeRoad(width: Float) -> ModelEntity {
-        let road = ModelEntity(mesh: .generateBox(width: width, height: 0.1, depth: 500), materials: [roadMaterial])
-        road.position = [0, -0.05, -230]
+        let road = ModelEntity(mesh: .generateBox(width: width, height: 0.1, depth: 1000), materials: [roadMaterial])
+        road.position = [0, -0.05, -480]
         return road
     }
 

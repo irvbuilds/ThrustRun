@@ -220,8 +220,8 @@ struct PauseTests {
 struct HyperspeedTests {
     @Test func speedsAreInTheNewRange() {
         let config = RunConfig()
-        #expect(config.startSpeed == 50)
-        #expect(config.maxSpeed == 150)
+        #expect(config.startSpeed == 100)
+        #expect(config.maxSpeed == 300)
     }
 
     @Test func speedRampStaysWithinBounds() {
@@ -253,7 +253,7 @@ struct HyperspeedTests {
             let rows = Set(track.obstacles.map(\.z) + track.rings.map(\.z)).sorted()
             return zip(rows.dropFirst(), rows).map { $0 - $1 }
         }
-        #expect(gaps(fast).allSatisfy { $0 >= config.maxSpeed * 0.75 - 1e-6 }, "rows at top speed are at least 0.75 s apart")
+        #expect(gaps(fast).allSatisfy { $0 >= config.maxSpeed * 0.75 - 1e-6 }, "rows at top speed are at least 0.75 s apart, even boosted")
         #expect(gaps(fast).count < gaps(slow).count)
     }
 }
